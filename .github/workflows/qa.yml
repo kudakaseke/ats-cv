@@ -25,6 +25,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run build
+      - run: npm --prefix services/web-app test
       - run: php artisan test --compact
         env:
           CV_PYTHON_BINARY: python

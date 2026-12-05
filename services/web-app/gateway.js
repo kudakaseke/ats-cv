@@ -52,18 +52,36 @@ function reply(response, status, message) {
     response.end(message);
 }
 
-export function createGateway({ publicUrl, laravelOrigin, token, trustedProxyIps = '', allowLocalHttp = false }) {
+export function createGateway({ publicUrl, laravelOrigin, laravelOrigins, token, trustedProxyIps = '', allowLocalHttp = false }) {
     const publicOrigin = parseOrigin(publicUrl, allowLocalHttp);
     const apexHost = publicOrigin.hostname.startsWith('www.') ? publicOrigin.host.slice(4) : null;
-    const origin = laravelOrigin ? parseOrigin(laravelOrigin, allowLocalHttp) : null;
-    if (origin && [publicOrigin.host, apexHost].includes(origin.host)) {
-        throw new Error('The Laravel origin must differ from the Node.js Web App.');
+    if (laravelOrigin && laravelOrigins) {
+        throw new Error('Configure either LARAVEL_ORIGIN or LARAVEL_ORIGINS.');
     }
-    if ((origin || token) && (!origin || !/^[a-f0-9]{64}$/i.test(token ?? ''))) {
-        throw new Error('Configure LARAVEL_ORIGIN and a 64-character hexadecimal WEB_GATEWAY_TOKEN together.');
+    const configuredOrigins = laravelOrigins ? laravelOrigins.split(',') : [];
+    if (laravelOrigin) configuredOrigins.push(laravelOrigin);
+    const originUrls = configuredOrigins.map(value => parseOrigin(value.trim(), allowLocalHttp));
+    if (originUrls.some(url => [publicOrigin.host, apexHost].includes(url.host))) {
+        throw new Error('Each Laravel origin must differ from the Node.js Web App.');
     }
+    if (new Set(originUrls.map(url => url.origin)).size !== originUrls.length) {
+        throw new Error('Configure each Laravel origin only once.');
+    }
+    if ((originUrls.length || token) && (!originUrls.length || !/^[a-f0-9]{64}$/i.test(token ?? ''))) {
+        throw new Error('Configure the Laravel origin(s) and a 64-character hexadecimal WEB_GATEWAY_TOKEN together.');
+    }
+    const origins = originUrls.map(url => ({ url, unavailableUntil: 0 }));
     const trustedProxies = new Set(trustedProxyIps.split(',').map(normalizeIp).filter(Boolean));
-    const upstreamRequest = origin?.protocol === 'https:' ? requestHttps : requestHttp;
+    let nextOrigin = 0;
+
+    function selectOrigin(attempted) {
+        for (let index = 0; index < origins.length; index++) {
+            const origin = origins[nextOrigin];
+            nextOrigin = (nextOrigin + 1) % origins.length;
+            if (origin.unavailableUntil <= Date.now() && !attempted.has(origin)) return origin;
+        }
+        return null;
+    }
 
     return createServer((request, response) => {
         const host = request.headers.host?.toLowerCase();
@@ -77,7 +95,7 @@ export function createGateway({ publicUrl, laravelOrigin, token, trustedProxyIps
             response.writeHead(308, { Location: publicOrigin.origin + request.url, 'Cache-Control': 'no-store' });
             return response.end();
         }
-        if (!origin) {
+        if (!origins.length) {
             return reply(response, 503, 'ATS CV Detector is being prepared for launch. Please check back soon.');
         }
 
@@ -91,23 +109,63 @@ export function createGateway({ publicUrl, laravelOrigin, token, trustedProxyIps
                 delete headers[name];
             }
         }
-        headers.host = origin.host;
+        // The gateway has already handled the client's 100-continue handshake.
+        // Node would send upstream headers immediately if Expect were forwarded.
+        delete headers.expect;
         headers['x-atscv-gateway-token'] = token;
         headers['x-atscv-client-ip'] = address;
 
-        const upstream = upstreamRequest(origin, { method: request.method, path: request.url, headers }, incoming => {
-            response.writeHead(incoming.statusCode, forwardableHeaders(incoming.headers));
-            incoming.on('error', () => response.destroy());
-            response.on('close', () => incoming.destroy());
-            incoming.pipe(response);
-        });
-        upstream.setTimeout(120_000, () => upstream.destroy());
-        upstream.on('error', () => {
-            if (response.headersSent) response.destroy();
-            else reply(response, 502, 'Site temporarily unavailable.');
-        });
-        request.on('error', () => upstream.destroy());
-        response.on('close', () => upstream.destroy());
-        request.pipe(upstream);
+        const attempted = new Set();
+        let activeUpstream;
+        request.once('error', () => activeUpstream?.destroy());
+        response.once('close', () => activeUpstream?.destroy());
+
+        function forward() {
+            const origin = selectOrigin(attempted);
+            if (!origin) return reply(response, 502, 'Site temporarily unavailable.');
+            attempted.add(origin);
+
+            const https = origin.url.protocol === 'https:';
+            const upstreamRequest = https ? requestHttps : requestHttp;
+            const upstream = upstreamRequest(origin.url, {
+                method: request.method,
+                path: request.url,
+                headers: { ...headers, host: origin.url.host },
+            }, incoming => {
+                response.writeHead(incoming.statusCode, forwardableHeaders(incoming.headers));
+                incoming.on('error', () => response.destroy());
+                response.once('close', () => incoming.destroy());
+                incoming.pipe(response);
+            });
+            activeUpstream = upstream;
+
+            let dispatched = false;
+            const connectTimeout = setTimeout(() => upstream.destroy(), 5_000);
+            upstream.once('close', () => clearTimeout(connectTimeout));
+            upstream.once('socket', socket => {
+                const send = () => {
+                    clearTimeout(connectTimeout);
+                    if (upstream.destroyed || response.destroyed) return;
+                    // After this point, operations such as Paynow callbacks must never be replayed.
+                    dispatched = true;
+                    upstream.setTimeout(120_000, () => upstream.destroy());
+                    request.pipe(upstream);
+                };
+                if (https ? socket.authorized : !socket.connecting) send();
+                else socket.once(https ? 'secureConnect' : 'connect', send);
+            });
+            upstream.once('error', () => {
+                clearTimeout(connectTimeout);
+                if (request.aborted || response.destroyed) return;
+                if (!dispatched && origins.length > 1) {
+                    origin.unavailableUntil = Date.now() + 15_000;
+                    return forward();
+                }
+                if (response.headersSent) response.destroy();
+                else reply(response, 502, 'Site temporarily unavailable.');
+            });
+        }
+
+        forward();
     });
 }
