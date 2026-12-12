@@ -13,7 +13,7 @@ class SubscriptionSectionsTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_one_day_test_button_is_available_only_in_nonproduction(): void
+    public function test_one_day_checkout_is_hidden_in_production_unless_enabled(): void
     {
         $this->seed(SubscriptionPlanSeeder::class);
         $this->actingAs(User::factory()->create())->get('/subscription')->assertOk()
@@ -29,7 +29,18 @@ class SubscriptionSectionsTest extends TestCase
             ->assertSee('VISA')->assertSee('Mastercard')->assertSee('EcoCash')
             ->assertSee('If no payment is made, no credits are added.')->assertSee(route('billing.start', ['provider' => 'paynow', 'plan' => 'day-test']), false)->assertDontSee('BillPaymentLink');
         app()->instance('env', 'production');
+        config(['billing.paynow.day_checkout_enabled' => false, 'billing.paynow.mode' => 'live',
+            'billing.paynow.live_currency_confirmed' => true, 'billing.paynow.integration_id' => 'live-id', 'billing.paynow.integration_key' => 'live-key']);
+        $this->get('/subscription')->assertOk()->assertDontSee('One-day test plan');
         $this->get('/subscription/day-test/payment-method')->assertNotFound();
+        $this->withSession(['_token' => 'day-test-token'])
+            ->post('/billing/paynow/day-test', ['billing_consent' => 1, '_token' => 'day-test-token'])->assertNotFound();
+        $this->assertDatabaseCount('billing_payments', 0);
+
+        config(['billing.paynow.day_checkout_enabled' => true]);
+        $this->get('/subscription')->assertOk()->assertSee('US$0.10');
+        $this->get('/subscription/day-test/payment-method')->assertOk()
+            ->assertSee('This is a real payment.')->assertSee('Continue to Paynow')->assertDontSee('BillPaymentLink');
     }
 
     public function test_subscription_sections_show_only_the_owners_payment_history(): void

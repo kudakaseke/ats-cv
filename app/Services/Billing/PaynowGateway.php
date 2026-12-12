@@ -14,7 +14,7 @@ class PaynowGateway
 {
     private function credentials(?BillingPayment $payment): array
     {
-        if ($payment && SubscriptionPlan::whereKey($payment->subscription_plan_id)->value('slug') === 'day-test') {
+        if ($payment?->mode === 'test' && SubscriptionPlan::whereKey($payment->subscription_plan_id)->value('slug') === 'day-test') {
             return [config('billing.paynow.day_site.integration_id'), config('billing.paynow.day_site.integration_key')];
         }
 
@@ -85,13 +85,14 @@ class PaynowGateway
             throw new \DomainException('Paynow integration is not configured.');
         }
         $isDayTest = SubscriptionPlan::whereKey($payment->subscription_plan_id)->value('slug') === 'day-test';
+        $sandboxDay = $isDayTest && $payment->mode === 'test';
         if (! in_array($payment->mode, ['test', 'live'], true) || $payment->currency !== 'USD' || $payment->amount_cents < 1) {
             throw new \DomainException('Invalid Paynow payment configuration.');
         }
         if ($payment->mode === 'live' && ! config('billing.paynow.live_currency_confirmed')) {
             throw new \DomainException('Confirm the merchant USD currency before enabling live checkout.');
         }
-        $callbackBase = rtrim((string) ($isDayTest ? config('billing.paynow.day_site.callback_url') : config('billing.paynow.callback_url')), '/');
+        $callbackBase = rtrim((string) ($sandboxDay ? config('billing.paynow.day_site.callback_url') : config('billing.paynow.callback_url')), '/');
         if ($callbackBase !== '' && (parse_url($callbackBase, PHP_URL_SCHEME) !== 'https'
             || ! parse_url($callbackBase, PHP_URL_HOST) || parse_url($callbackBase, PHP_URL_USER)
             || parse_url($callbackBase, PHP_URL_PASS) || parse_url($callbackBase, PHP_URL_QUERY)
@@ -121,8 +122,8 @@ class PaynowGateway
         // Use the SDK's payment builder, while retaining the hardened HTTP client,
         // exact cents formatting and merchant-trace recovery used by this app.
         $sdk = new Paynow($integrationId, $integrationKey, $returnUrl, $resultUrl);
-        $authEmail = $payment->mode === 'test' ? ($isDayTest ? config('billing.paynow.day_site.test_email') : config('billing.paynow.test_email')) : $email;
-        if ($isDayTest && ! filter_var($authEmail, FILTER_VALIDATE_EMAIL)) {
+        $authEmail = $payment->mode === 'test' ? ($sandboxDay ? config('billing.paynow.day_site.test_email') : config('billing.paynow.test_email')) : $email;
+        if ($sandboxDay && ! filter_var($authEmail, FILTER_VALIDATE_EMAIL)) {
             throw new \DomainException('Paynow test checkout requires the merchant email.');
         }
         $builder = $sdk->createPayment($payment->reference, $authEmail);

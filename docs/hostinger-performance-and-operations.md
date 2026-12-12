@@ -1,12 +1,12 @@
 # Hostinger deployment, performance and error reporting
 
-Reviewed 22 October 2026. The site has not yet been deployed. Changes here improve the application; they do not certify that a future hosting plan can sustain 1,000 concurrent users.
+Originally reviewed 22 October 2026. The live Hostinger configuration for PDF uploads, email and Paynow is recorded below.
 
 ## Hosting arrangement and remaining launch work
 
-The requested plan is Hostinger Web/Business. Laravel can run there, but this complete application also uses **Python/PyMuPDF for PDF extraction** and **Node/Playwright/Chrome for PDF/Word rendering**. Hostinger's [supported-language documentation](https://www.hostinger.com/support/which-programming-languages-and-frameworks-are-supported-at-hostinger/) states that Python is supported on VPS hosting, not Web/Cloud plans. Node availability does not prove that Chrome and its system libraries can be installed or launched.
+Local PDF extraction uses Python/PyMuPDF. When PHP cannot launch a subprocess, Laravel uses its bundled PHP parser for text-based PDF uploads. PDF and Word rendering still use Node/Playwright/Chrome or the remote document service. See [Hostinger's supported languages and frameworks](https://www.hostinger.com/support/which-programming-languages-and-frameworks-are-supported-at-hostinger/).
 
-The chosen arrangement is Laravel on Web/Business plus a separate authenticated document-processing service. Its adapter, worker, container recipe and local tests are prepared in [the document-service guide](../services/document-service/README.md). No service host/account exists yet and no external document processing has been activated. Laravel still defaults to local mode. Before switching to remote mode, provision a compatible host, configure HTTPS and the separate private service key, review data processing, and pass the deployment checks and real import/export tests. Hostinger then needs no local Python or Chrome for these functions.
+The live Laravel site uses the local document driver and the PHP parser on Hostinger. The optional authenticated document service provides remote extraction and rendering. Its adapter, worker, container recipe and local tests are in [the document-service guide](../services/document-service/README.md). Before switching to remote mode, provision a compatible host, configure HTTPS and the private service key, and verify imports and exports.
 
 Hostinger's [resource limits](https://www.hostinger.com/support/1583532-what-to-do-if-your-hosting-plan-limits-are-reached-in-hostinger/) include CPU, memory, processes and PHP workers. One thousand signed-in users browsing with pauses is different from one thousand simultaneous AI requests or Chrome processes. Queueing smooths work but cannot create additional CPU or increase provider quotas. A shared plan cannot be promised to handle that workload without testing.
 
@@ -69,18 +69,26 @@ If the connection or tests fail, leave or restore `CACHE_STORE=database` and `CA
 
 Hostinger provides scheduled tasks on Web/Cloud plans; see [server capabilities](https://www.hostinger.com/support/which-server-capabilities-are-supported-at-hostinger/) and [cron troubleshooting](https://www.hostinger.com/support/1583514-troubleshooting-cron-jobs-at-hostinger/). These are bounded cron runs, not an assumption that an always-running daemon is permitted.
 
-Create two once-per-minute cron entries in hPanel, using the actual supported PHP CLI binary and private application path:
+The live site's PHP runtime disables `proc_open`. In hPanel, run the worker directly once per minute and billing maintenance directly every five minutes. Use the actual PHP CLI binary and private application path.
 
 ```sh
-/actual/php/path /home/ACCOUNT/domains/DOMAIN/private-app/artisan schedule:run
-/actual/php/path /home/ACCOUNT/domains/DOMAIN/private-app/artisan app:work
+/actual/php/path /home/ACCOUNT/domains/DOMAIN/private-app/ats-cv/artisan app:work
+/actual/php/path /home/ACCOUNT/domains/DOMAIN/private-app/ats-cv/artisan billing:maintain
 ```
 
-`app:work` obtains a shared lock, records a heartbeat and drains `mail,payments,default`. It starts no new jobs after its 45-second work budget; an in-flight job may finish later, up to its timeout. The 240-second lock prevents overlapping cron workers. It does not execute the worker during web requests. A busy queue can outgrow this bounded worker: monitor queue depth and oldest-job age, particularly because verification codes expire after ten minutes. A long queue is a capacity problem, not a reason to extend authentication-code validity indefinitely.
+`app:work` obtains a shared lock, records a heartbeat and drains `mail,payments,billing,default`. It starts no new jobs after its 45-second work budget. An in-flight job can finish later, up to its timeout. The 240-second lock prevents overlapping cron workers. `billing:maintain` queues pending receipts and subscription emails. Monitor the oldest mail job because verification codes expire after ten minutes. On a host that supports subprocesses, `schedule:run` can launch the scheduled billing maintenance command.
 
 Configure the cron through hPanel using its documented syntax; do not expose scheduler/worker commands through public HTTP URLs or query-string secrets. Hostinger may restrict shell redirection in its cron editor. Inspect cron output and confirm the heartbeat and job completion rather than assuming a saved cron entry is running.
 
+The live site sends from `info@atscvdetector.com` using Hostinger SMTP (`smtp.hostinger.com`, port `465`, scheme `smtps`). Set `MAIL_MAILER=smtp` and store the mailbox credentials in the private `.env`.
+
 Use an appropriately provisioned transactional mail provider for a large signup volume. Hostinger documents low [built-in scripted-mail limits](https://www.hostinger.com/support/6976044-parameters-and-limits-of-hosting-plans-in-hostinger/); do not assume its native mail facility can send thousands of verification messages. Provider setup/quotas are separate from application queueing.
+
+### Live Paynow checkout
+
+Set `PAYNOW_CALLBACK_URL` and `PAYNOW_RETURN_URL` to `https://www.atscvdetector.com` in the server's private `.env`. Use `PAYNOW_MODE=live` and set `PAYNOW_LIVE_CURRENCY_CONFIRMED=true` after Paynow approves USD collection. Keep the integration credentials in the private environment.
+
+Set `PAYNOW_DAY_CHECKOUT_ENABLED=true` to expose the US$0.10 one-day checkout on the signed-in Plans page. It uses the active live integration and adds 15 credits after verification. The setting defaults to `false` in `.env.example`.
 
 ## Rate limiting
 

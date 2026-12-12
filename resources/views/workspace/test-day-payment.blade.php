@@ -17,7 +17,7 @@
             </div>
             <p>Card details and mobile-money authorization are handled by Paynow. Available methods depend on your Paynow configuration.</p>
             <x-input-error :messages="$errors->get('billing')" class="my-4" />
-            @if(config('billing.paynow.enabled') && config('billing.paynow.mode') === 'test' && config('billing.paynow.day_site.integration_id') && config('billing.paynow.day_site.integration_key') && config('billing.paynow.day_site.test_email') && config('billing.paynow.local_test_credits'))
+            @if($liveDayCheckout || (config('billing.paynow.enabled') && config('billing.paynow.mode') === 'test' && config('billing.paynow.day_site.integration_id') && config('billing.paynow.day_site.integration_key') && config('billing.paynow.day_site.test_email') && config('billing.paynow.local_test_credits')))
                 <form method="POST" action="{{ route('billing.start', ['provider' => 'paynow', 'plan' => 'day-test']) }}" novalidate
                     x-data="{ submitting: false }" @submit="submitting = true" @pageshow.window="submitting = false">
                     @csrf
@@ -30,7 +30,11 @@
                     <button class="btn btn-primary day-checkout-submit" type="submit" :disabled="submitting"
                         x-text="submitting ? 'Opening Paynow…' : 'Continue to Paynow · US$0.10'">Continue to Paynow &middot; US$0.10</button>
                 </form>
-                <p>Test mode: no real payment is made. Credits are added only after Paynow confirms the test payment.</p>
+                @if($liveDayCheckout)
+                    <p>This is a real payment. Paynow shows the final total before you pay. Your credits are added after Paynow confirms payment.</p>
+                @else
+                    <p>Test mode: no real payment is made. Credits are added only after Paynow confirms the test payment.</p>
+                @endif
             @else
                 <a class="btn btn-primary day-checkout-submit" href="https://www.paynow.co.zw/Payment/BillPaymentLink/?q=aWQ9MjgzNDkmYW1vdW50PTAuMTAmYW1vdW50X3F1YW50aXR5PTAuMDAmbD0x" target="_blank" rel="noopener noreferrer">Pay with Paynow &middot; US$0.10</a>
                 <p>This payment may be real. After paying, contact support with your Paynow payment reference for manual verification and activation of your one-day access and credits.</p>

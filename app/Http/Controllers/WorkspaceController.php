@@ -62,6 +62,7 @@ class WorkspaceController extends Controller
                 ->orderByDesc('billing_payments.id')->paginate(10, ['*'], 'payments'),
             'remaining' => intdiv($wallet['credits'], config('ai_credits.costs.analyse')),
             'wallet' => $wallet,
+            'showDayTest' => $this->showsDayTest(),
             'scheduledSubscriptions' => $request->user()->subscriptions()->with('plan')->whereIn('status', Subscription::availableStatuses())->where('starts_at', '>', now())->orderBy('starts_at')->get(),
             'plans' => SubscriptionPlan::where('is_active', true)->orderBy('price_cents')->get(),
         ]);
@@ -89,12 +90,18 @@ class WorkspaceController extends Controller
     public function paymentMethods(string $plan): View
     {
         if ($plan === 'day-test') {
-            abort_unless(app()->environment(['local', 'testing']), 404);
+            $liveDayCheckout = app(BillingController::class)->liveDayCheckoutAvailable();
+            abort_unless($liveDayCheckout || app()->environment(['local', 'testing']), 404);
 
-            return view('workspace.test-day-payment');
+            return view('workspace.test-day-payment', compact('liveDayCheckout'));
         }
         $plan = SubscriptionPlan::where('slug', $plan)->where('is_active', true)->whereIn('slug', ['monthly', 'pro', 'annual'])->firstOrFail();
 
         return view('workspace.payment-methods', compact('plan'));
+    }
+
+    private function showsDayTest(): bool
+    {
+        return app()->environment(['local', 'testing']) || app(BillingController::class)->liveDayCheckoutAvailable();
     }
 }

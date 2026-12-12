@@ -15,6 +15,7 @@ return [
         'test_email' => env('PAYNOW_TEST_EMAIL'),
         'integration_id' => env(env('PAYNOW_MODE', 'test') === 'live' ? 'PAYNOW_LIVE_INTEGRATION_ID' : 'PAYNOW_TEST_INTEGRATION_ID', null) ?: env('PAYNOW_INTEGRATION_ID'),
         'integration_key' => env(env('PAYNOW_MODE', 'test') === 'live' ? 'PAYNOW_LIVE_INTEGRATION_KEY' : 'PAYNOW_TEST_INTEGRATION_KEY', null) ?: env('PAYNOW_INTEGRATION_KEY'),
+        'day_checkout_enabled' => env('PAYNOW_DAY_CHECKOUT_ENABLED', false),
         'day_button_key' => env('PAYNOW_DAY_BUTTON_KEY'),
         'day_site' => [
             'integration_id' => $hasDedicatedDayIntegration ? $dayIntegrationId : env('PAYNOW_TEST_INTEGRATION_ID'),

@@ -23,6 +23,58 @@ class PaynowDayCheckoutTest extends TestCase
         return http_build_query($fields);
     }
 
+    public function test_live_one_day_checkout_uses_the_live_integration_and_credits_the_account_once(): void
+    {
+        $this->seed(SubscriptionPlanSeeder::class);
+        app()->instance('env', 'production');
+        config([
+            'app.env' => 'production',
+            'billing.paynow.enabled' => true,
+            'billing.paynow.mode' => 'live',
+            'billing.paynow.live_currency_confirmed' => true,
+            'billing.paynow.day_checkout_enabled' => true,
+            'billing.paynow.integration_id' => 'live-92',
+            'billing.paynow.integration_key' => 'live-key',
+            'billing.paynow.callback_url' => 'https://checkout.example.test',
+            'billing.paynow.return_url' => 'https://checkout.example.test',
+            'billing.paynow.day_site.integration_id' => 'day-sandbox-id',
+            'billing.paynow.day_site.integration_key' => 'day-sandbox-key',
+            'billing.paynow.day_site.callback_url' => 'https://sandbox.example.test',
+        ]);
+        $user = User::factory()->create();
+        $checkoutUrl = 'https://www.paynow.co.zw/Payment/day';
+        $pollUrl = 'https://www.paynow.co.zw/interface/checkpayment?guid=live-day';
+        Http::fake([
+            'https://www.paynow.co.zw/interface/initiatetransaction' => Http::response($this->signed([
+                'status' => 'Ok', 'browserurl' => $checkoutUrl, 'pollurl' => $pollUrl,
+            ], 'live-key')),
+            $pollUrl => fn () => Http::response($this->signed([
+                'reference' => BillingPayment::sole()->reference, 'amount' => '0.10',
+                'paynowreference' => 'LIVEDAY', 'status' => 'Paid',
+            ], 'live-key')),
+        ]);
+
+        $this->actingAs($user)->withSession(['_token' => 'live-day-token'])
+            ->post('/billing/paynow/day-test', ['billing_consent' => 1, '_token' => 'live-day-token'])->assertRedirect($checkoutUrl);
+        $payment = BillingPayment::sole();
+        $this->assertSame($user->id, $payment->user_id);
+        $this->assertSame('live', $payment->mode);
+        $this->assertSame(10, $payment->amount_cents);
+        $this->assertDatabaseCount('subscriptions', 0);
+        Http::assertSent(fn ($request) => $request['id'] === 'live-92' && $request['amount'] === '0.10'
+            && $request['authemail'] === $user->email
+            && $request['returnurl'] === 'https://checkout.example.test/billing/paynow/return/'.$payment->reference
+            && $request['resulturl'] === 'https://checkout.example.test/billing/paynow/notify/'.$payment->reference);
+
+        $return = route('billing.paynow.return', $payment->reference);
+        $this->get($return)->assertRedirect(route('dashboard'))->assertSessionHas('payment_success');
+        $this->get($return)->assertRedirect(route('dashboard'));
+        $this->assertSame('paid', $payment->fresh()->status);
+        $period = $user->subscriptions()->sole();
+        $this->assertTrue($period->ends_at->equalTo($period->starts_at->copy()->addDay()));
+        $this->assertSame(15, app(AiCreditService::class)->wallet($user)['subscription_credits']);
+    }
+
     public function test_unpaid_cancelled_and_awaiting_delivery_do_not_grant_day_credits(): void
     {
         app()->instance('env', 'local');

@@ -23,8 +23,9 @@ class BillingController extends Controller
     public function start(Request $request, string $provider, string $plan)
     {
         abort_unless($provider === 'paynow', 404);
+        $sandboxDay = $plan === 'day-test' && config('billing.paynow.mode') === 'test';
         if ($plan === 'day-test') {
-            abort_unless(app()->environment('local') && config('billing.paynow.mode') === 'test', 404);
+            abort_unless($this->liveDayCheckoutAvailable() || ($sandboxDay && app()->environment('local')), 404);
             $offer = SubscriptionPlan::firstOrCreate(['slug' => 'day-test'], ['name' => 'One-day test', 'price_cents' => 10,
                 'currency' => 'USD', 'billing_interval' => 'daily', 'is_active' => false, 'features' => []]);
             abort_unless($offer->price_cents === 10 && $offer->currency === 'USD' && $offer->billing_interval === 'daily', 503);
@@ -35,11 +36,11 @@ class BillingController extends Controller
         $request->validate(['billing_consent' => ['accepted']], [
             'billing_consent.accepted' => 'Agree to the Terms and Refund Policy to continue to Paynow.',
         ]);
-        if ($plan === 'day-test' && (! config('billing.paynow.enabled') || ! config('billing.paynow.day_site.integration_id') || ! config('billing.paynow.day_site.integration_key')
+        if ($sandboxDay && (! config('billing.paynow.enabled') || ! config('billing.paynow.day_site.integration_id') || ! config('billing.paynow.day_site.integration_key')
             || ! config('billing.paynow.day_site.test_email') || ! config('billing.paynow.local_test_credits'))) {
             return to_route('subscription.payment-methods', 'day-test')->withErrors(['billing' => 'The test checkout is not configured yet.']);
         }
-        if ($plan !== 'day-test' && ! $this->available($provider)) {
+        if (! $sandboxDay && ! $this->available($provider)) {
             return to_route('subscription')->withErrors(['billing' => ucfirst($provider).' checkout is not available yet.']);
         }
         if (config('billing.paynow.plan_change_policy') !== 'end_of_cycle' && $request->user()->subscriptions()->whereIn('status', Subscription::availableStatuses())->where('ends_at', '>', now())
@@ -261,6 +262,13 @@ class BillingController extends Controller
         DB::table('payment_notifications')->where('fingerprint', $fingerprint)->update(['processed_at' => now(), 'error' => null, 'updated_at' => now()]);
 
         return response('OK');
+    }
+
+    public function liveDayCheckoutAvailable(): bool
+    {
+        return config('billing.paynow.day_checkout_enabled')
+            && config('billing.paynow.mode') === 'live'
+            && $this->available('paynow');
     }
 
     public function available(string $provider): bool

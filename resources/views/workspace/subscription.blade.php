@@ -31,11 +31,11 @@
     </section>
     <section id="plans" class="subscription-section" aria-labelledby="plans-heading" x-show="section === 'plans'" x-cloak>
     <h2 id="plans-heading" class="subscription-section-heading">Choose Plan</h2>
-    @if(app()->environment(['local', 'testing']))
+    @if($showDayTest)
         <article class="panel credit-summary" id="plan-day-test">
             <h3>One-day test plan</h3>
             <p>US$0.10 for one day and 15 AI credits. For testing only.</p>
-            <p>Test credits are added after the account-linked payment is verified.</p>
+            <p>Credits are added after payment verification.</p>
             <a class="btn btn-primary" href="{{ route('subscription.payment-methods', 'day-test') }}">Choose test plan</a>
         </article>
     @endif
