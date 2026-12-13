@@ -415,6 +415,21 @@ class AdminPortalTest extends TestCase
             ->assertSee('ZAR 56.00');
     }
 
+    public function test_admin_billing_explains_the_configured_credit_timing(): void
+    {
+        $this->actingAs($this->admin(), 'admin')->withSession(['admin_2fa_verified_at' => now()->timestamp]);
+
+        config(['billing.subscription_credit_timing' => 'immediate']);
+        $this->get(route('admin.billing'))->assertOk()
+            ->assertSee('Purchased subscription credits are available after Paynow confirms payment')
+            ->assertDontSee('credits for a future paid period become available when that period starts');
+
+        config(['billing.subscription_credit_timing' => 'next_period']);
+        $this->get(route('admin.billing'))->assertOk()
+            ->assertSee('Subscription credits for a future paid period become available when that period starts')
+            ->assertDontSee('Purchased subscription credits are available after Paynow confirms payment');
+    }
+
     public function test_admin_charts_reject_ranges_longer_than_a_year(): void
     {
         $admin = $this->admin();

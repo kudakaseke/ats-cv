@@ -6,7 +6,15 @@
         <p>Live revenue this month: USD {{ number_format($monthlyRevenue / 100, 2) }} · This year: USD {{ number_format($annualRevenue / 100, 2) }}</p>
         @foreach($totals as $total)<p>{{ ucfirst($total->mode) }} · {{ ucfirst($total->status) }}: {{ $total->total }} payments · USD {{ number_format($total->cents / 100, 2) }}</p>@endforeach
         <h2>Subscription totals</h2>@foreach($subscriptions as $total)<p>{{ ucfirst($total->status) }}: {{ $total->total }}</p>@endforeach
-        <h2>Live paid plan distribution</h2>@foreach($plans as $plan)<p>{{ $plan->name }}: {{ $plan->total }} payments · USD {{ number_format($plan->cents / 100, 2) }} · {{ $plan->credits }} purchased credits (future periods allocate at their start date)</p>@endforeach
+        <h2>Live paid plan distribution</h2>
+        @if(config('billing.subscription_credit_timing') === 'immediate')
+            <p>Purchased subscription credits are available after Paynow confirms payment, including purchases for future access periods.</p>
+        @else
+            <p>Subscription credits for a future paid period become available when that period starts.</p>
+        @endif
+        @foreach($plans as $plan)
+            <p>{{ $plan->name }}: {{ $plan->total }} payments · USD {{ number_format($plan->cents / 100, 2) }} · {{ $plan->credits }} purchased credits</p>
+        @endforeach
     </section>
     <section class="panel audit-panel"><h2>Payments</h2>
         <form method="GET" action="{{ route('admin.billing') }}"><label>Reference <input name="search" value="{{ request('search') }}" maxlength="100"></label>
