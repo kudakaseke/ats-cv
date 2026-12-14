@@ -35,8 +35,9 @@ class RefreshPayment implements ShouldBeUnique, ShouldQueue
 
     public function handle(PaymentService $service): void
     {
-        if ($payment = BillingPayment::whereKey($this->paymentId)->where('provider', 'paynow')->first()) {
-            $service->refresh($payment);
+        $payment = BillingPayment::whereKey($this->paymentId)->where('provider', 'paynow')->first();
+        if ($payment && $service->refresh($payment) === false) {
+            $this->release(45);
         }
     }
 }

@@ -91,7 +91,9 @@ class BillingManagementController extends Controller
             return back()->withErrors(['billing' => 'No provider poll URL has been recovered. Review this reference with Paynow before any new payment or adjustment.']);
         }
         try {
-            $service->refresh($payment);
+            if ($service->refresh($payment) === false) {
+                return back()->with('billing_status', 'Verification is already in progress. Check the payment again shortly.');
+            }
         } catch (\Throwable) {
             return back()->withErrors(['billing' => 'Could not complete verification with Paynow. Review the recorded status and try again or contact Paynow with the payment reference.']);
         }

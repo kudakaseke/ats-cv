@@ -583,7 +583,7 @@ class AdminPortalTest extends TestCase
         $this->get(route('admin.users.show', $customer->id))->assertOk()->assertSee('Suspension reason')->assertSee('Account investigation')->assertSee('Suspended');
         $this->get($url)->assertOk()->assertSee('Awaiting Payment')->assertSee('Check Paynow status')->assertSee($action);
         $this->mock(\App\Services\Billing\PaymentService::class)->shouldReceive('refresh')->once()
-            ->withArgs(fn ($subject) => $subject->id === $payment->id);
+            ->withArgs(fn ($subject) => $subject->id === $payment->id)->andReturn(true);
         $this->from($url)->post($action)->assertRedirect($url)->assertSessionHas('billing_status', 'Paynow has not confirmed this payment as paid. No credits were added by this check.');
         $this->get($url)->assertSee('Paynow has not confirmed this payment as paid.');
         $this->assertDatabaseHas('admin_audit_logs', ['action' => 'billing.reconciled', 'subject_id' => (string) $payment->id]);
@@ -596,7 +596,7 @@ class AdminPortalTest extends TestCase
         $this->payment($customer, DB::table('subscription_plans')->where('slug', 'monthly')->value('id'), 'pending', 'test', 475);
         $payment = BillingPayment::where('user_id', $customer->id)->firstOrFail();
         $payment->update(['merchant_trace' => 'test-trace']);
-        $this->mock(\App\Services\Billing\PaymentService::class)->shouldReceive('refresh')->once();
+        $this->mock(\App\Services\Billing\PaymentService::class)->shouldReceive('refresh')->once()->andReturn(true);
         $this->actingAs($admin, 'admin')->withSession(['admin_2fa_verified_at' => now()->timestamp])
             ->from(route('admin.users.show', ['user' => $customer->id, 'tab' => 'payments']))
             ->post(route('admin.billing.reconcile', $payment->reference))

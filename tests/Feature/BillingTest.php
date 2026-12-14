@@ -43,7 +43,7 @@ class BillingTest extends TestCase
             $this->get($url)->assertRedirect(route('dashboard'));
             Http::assertSentCount(1);
             $this->assertSame($mode === 'live' ? 'paid' : 'test_paid', $payment->fresh()->status);
-            $this->assertSame($mode === 'live' ? 150 : 15, app(\App\Services\AiCreditService::class)->wallet($user)['credits']);
+            $this->assertSame($mode === 'live' ? 165 : 15, app(\App\Services\AiCreditService::class)->wallet($user)['credits']);
             $this->assertSame($mode === 'live' ? 'monthly' : 'free', app(\App\Services\PlanService::class)->current($user)->slug);
             $this->actingAs(User::factory()->create())->get($url)->assertNotFound();
         }
@@ -80,7 +80,7 @@ class BillingTest extends TestCase
             $url = route('billing.paynow.return', $payment->reference);
             $this->actingAs($user)->get($url)->assertRedirect(route('dashboard'))->assertSessionHas('payment_success');
             $this->get($url)->assertRedirect(route('dashboard'));
-            $this->assertSame($credits, app(\App\Services\AiCreditService::class)->wallet($user)['credits']);
+            $this->assertSame(15 + $credits, app(\App\Services\AiCreditService::class)->wallet($user)['credits']);
             $this->assertSame('paid', $payment->fresh()->status);
             $this->assertSame(1, $user->subscriptions()->count());
         }

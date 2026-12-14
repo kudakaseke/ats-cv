@@ -13,13 +13,14 @@ use Illuminate\Validation\ValidationException;
 
 class AiCreditService
 {
-    private function ledger(int $user, string $reference, string $type, int $subscription, int $topup, int $debt = 0): void
+    private function ledger(int $user, string $reference, string $type, int $subscription, int $topup, int $debt = 0, int $welcome = 0): void
     {
         request()->attributes->remove('display_wallet_'.$user);
         DB::table('ai_credit_transactions')->insert(['user_id' => $user, 'reference' => $reference, 'type' => $type,
-            'subscription_delta' => $subscription, 'topup_delta' => $topup, 'debt_delta' => $debt, 'created_at' => now(), 'updated_at' => now()]);
+            'subscription_delta' => $subscription, 'topup_delta' => $topup, 'debt_delta' => $debt,
+            'welcome_delta' => $welcome, 'created_at' => now(), 'updated_at' => now()]);
         app(AuditTrail::class)->record($user, 'credits.'.$type, 'CreditTransaction', $reference,
-            ['subscription_delta' => $subscription, 'topup_delta' => $topup, 'debt_delta' => $debt], 'credit:'.$reference);
+            ['subscription_delta' => $subscription, 'topup_delta' => $topup, 'debt_delta' => $debt, 'welcome_delta' => $welcome], 'credit:'.$reference);
 
     }
 
@@ -60,6 +61,7 @@ class AiCreditService
                 : $anchor->copy()->addMonthsNoOverflow($month + 1)->min(Carbon::parse($subscription->ends_at));
             $reference = 'subscription:'.$subscription->id.':'.($subscription->plan_slug === 'annual' ? 'annual:' : '').$start->format('YmdHis');
             if ($wallet->allocation_reference !== $reference && ! DB::table('ai_credit_transactions')->where('reference', $reference)->exists()) {
+                $this->carryWelcomeCredits($user, $wallet);
                 if ($subscription->plan_slug === 'annual') {
                     $previous = DB::table('ai_operations')->where('user_id', $user->id)
                         ->where('allocation_reference', 'like', 'subscription:'.$subscription->id.':%');
@@ -102,6 +104,28 @@ class AiCreditService
         }
 
         return DB::table('ai_wallets')->where('id', $wallet->id)->first();
+    }
+
+    private function carryWelcomeCredits(User $user, object $wallet): void
+    {
+        if ($wallet->allocation_reference !== 'welcome:'.$user->id) {
+            return;
+        }
+
+        // Keep welcome credits and their refunds outside the expiring allowance.
+        $balance = $wallet->subscription_credits;
+        DB::table('ai_operations')->where('user_id', $user->id)->where('status', 'reserved')
+            ->where('allocation_reference', $wallet->allocation_reference)->update([
+                'welcome_spent' => DB::raw('welcome_spent + subscription_spent'), 'subscription_spent' => 0,
+            ]);
+        if ($balance > 0) {
+            $this->ledger($user->id, 'welcome-carried:'.$user->id, 'welcome_carried_forward', -$balance, 0, welcome: $balance);
+            $wallet->welcome_credits += $balance;
+            $wallet->subscription_credits = 0;
+            DB::table('ai_wallets')->where('id', $wallet->id)->update([
+                'subscription_credits' => 0, 'welcome_credits' => $wallet->welcome_credits, 'updated_at' => now(),
+            ]);
+        }
     }
 
     private function syncPool(User $user, object $wallet): object
@@ -153,9 +177,9 @@ class AiCreditService
             $locked = User::whereKey($user->id)->lockForUpdate()->firstOrFail();
             $wallet = $this->syncLocked($locked);
 
-            return ['credits' => max(0, $wallet->subscription_credits + $wallet->topup_credits - $wallet->credit_debt), 'credit_debt' => $wallet->credit_debt,
+            return ['credits' => max(0, $wallet->subscription_credits + $wallet->welcome_credits + $wallet->topup_credits - $wallet->credit_debt), 'credit_debt' => $wallet->credit_debt,
                 'purchased_credits' => max(0, ((str_starts_with($wallet->allocation_reference ?? '', 'subscription:') || str_starts_with($wallet->allocation_reference ?? '', 'subscription-pool:')) ? $wallet->subscription_credits : 0) + $wallet->topup_credits - $wallet->credit_debt),
-                'subscription_credits' => $wallet->subscription_credits, 'topup_credits' => $wallet->topup_credits,
+                'subscription_credits' => $wallet->subscription_credits, 'welcome_credits' => $wallet->welcome_credits, 'topup_credits' => $wallet->topup_credits,
                 'renews_at' => $wallet->expires_at];
         }, 3);
     }
@@ -169,6 +193,7 @@ class AiCreditService
             if (DB::table('ai_credit_transactions')->where('reference', $reference)->exists()) {
                 return;
             }
+            $this->carryWelcomeCredits($locked, $wallet);
             $pool = 'subscription-pool:'.$user->id.($period->status === 'sandbox_active' ? ':test' : ':live');
             $end = $wallet->expires_at ? Carbon::parse($wallet->expires_at)->max($period->ends_at) : $period->ends_at;
             $sources = json_decode($wallet->subscription_sources ?? '{}', true);
@@ -187,8 +212,6 @@ class AiCreditService
             }
             $sources[$period->id] = ($sources[$period->id] ?? 0) + $credits;
             $balance = array_sum($sources);
-            // A paid pool replaces welcome/expired allowances, just as a first
-            // subscription does. Every spendable credit must have a refund source.
             $this->ledger($user->id, $reference, 'subscription_upfront', $balance - $wallet->subscription_credits, 0);
             DB::table('ai_operations')->where('user_id', $user->id)->where('status', 'reserved')
                 ->where('allocation_reference', $wallet->allocation_reference)->update(['allocation_reference' => $pool]);
@@ -320,11 +343,12 @@ class AiCreditService
 
                 return (object) ['cached' => true, 'result' => json_decode(Crypt::decryptString($old->result), true, 64, JSON_THROW_ON_ERROR)];
             }
-            if ($wallet->subscription_credits + $wallet->topup_credits - $wallet->credit_debt < $cost) {
+            if ($wallet->subscription_credits + $wallet->welcome_credits + $wallet->topup_credits - $wallet->credit_debt < $cost) {
                 throw ValidationException::withMessages(['credits' => "You need {$cost} credits for this action. Please top up or choose a plan."]);
             }
             $subscription = min($cost, $wallet->subscription_credits);
-            $topup = $cost - $subscription;
+            $welcome = min($cost - $subscription, $wallet->welcome_credits);
+            $topup = $cost - $subscription - $welcome;
             $sources = json_decode($wallet->subscription_sources ?? '{}', true);
             $spentSources = [];
             if (str_starts_with($wallet->allocation_reference ?? '', 'subscription-pool:')) {
@@ -341,13 +365,14 @@ class AiCreditService
                 }
             }
             DB::table('ai_wallets')->where('id', $wallet->id)->update(['subscription_credits' => $wallet->subscription_credits - $subscription,
+                'welcome_credits' => $wallet->welcome_credits - $welcome,
                 'topup_credits' => $wallet->topup_credits - $topup,
                 'subscription_sources' => json_encode($sources, JSON_THROW_ON_ERROR), 'updated_at' => now()]);
             $id = DB::table('ai_operations')->insertGetId(['user_id' => $user->id, 'operation_id' => $operationId, 'feature' => $feature,
-                'request_hash' => $hash, 'status' => 'reserved', 'subscription_spent' => $subscription, 'topup_spent' => $topup,
+                'request_hash' => $hash, 'status' => 'reserved', 'subscription_spent' => $subscription, 'welcome_spent' => $welcome, 'topup_spent' => $topup,
                 'allocation_reference' => $wallet->allocation_reference, 'subscription_sources' => json_encode($spentSources, JSON_THROW_ON_ERROR),
                 'created_at' => now(), 'updated_at' => now()]);
-            $this->ledger($user->id, 'usage:'.$id, 'usage_reserved', -$subscription, -$topup);
+            $this->ledger($user->id, 'usage:'.$id, 'usage_reserved', -$subscription, -$topup, welcome: -$welcome);
 
             return (object) ['id' => $id, 'cached' => false];
         }, 3);
@@ -377,9 +402,10 @@ class AiCreditService
                     }
                 }
                 DB::table('ai_wallets')->where('id', $wallet->id)->update(['subscription_credits' => $wallet->subscription_credits + $subscription,
+                    'welcome_credits' => $wallet->welcome_credits + $operation->welcome_spent,
                     'topup_credits' => $wallet->topup_credits + $operation->topup_spent,
                     'subscription_sources' => json_encode($sources, JSON_THROW_ON_ERROR), 'updated_at' => now()]);
-                $this->ledger($user->id, 'refund:'.$operation->id, 'failed_usage_refund', $subscription, $operation->topup_spent);
+                $this->ledger($user->id, 'refund:'.$operation->id, 'failed_usage_refund', $subscription, $operation->topup_spent, welcome: $operation->welcome_spent);
             }
             DB::table('ai_operations')->where('id', $operation->id)->update(['status' => $result === null ? 'failed' : 'completed',
                 'result' => $result === null ? null : Crypt::encryptString(json_encode($result, JSON_THROW_ON_ERROR)), 'updated_at' => now()]);
@@ -402,10 +428,10 @@ class AiCreditService
                 'input_tokens' => $inputTokens, 'cached_input_tokens' => $cachedInputTokens, 'output_tokens' => $outputTokens,
                 'pricing_id' => $pricing?->id, 'input_cost_micros' => $inputCost, 'output_cost_micros' => $outputCost,
                 'total_cost_micros' => $pricing ? $inputCost + $outputCost : null,
-                'credits_charged' => $result === null ? 0 : $operation->subscription_spent + $operation->topup_spent,
+                'credits_charged' => $result === null ? 0 : $operation->subscription_spent + $operation->welcome_spent + $operation->topup_spent,
                 'status' => $result === null ? 'failed' : 'completed', 'created_at' => now(), 'updated_at' => now()]);
             app(AuditTrail::class)->record($user->id, $result === null ? 'ai.failed' : 'ai.completed', 'AiOperation', $operation->id,
-                ['feature' => $operation->feature, 'credits_charged' => $result === null ? 0 : $operation->subscription_spent + $operation->topup_spent], 'ai:'.$operation->id.':finished');
+                ['feature' => $operation->feature, 'credits_charged' => $result === null ? 0 : $operation->subscription_spent + $operation->welcome_spent + $operation->topup_spent], 'ai:'.$operation->id.':finished');
 
             return true;
         }, 3);

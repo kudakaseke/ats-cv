@@ -1,6 +1,18 @@
 <div class="workspace-dashboard">
-    @if(session('payment_success'))<section class="panel" role="status">{{ session('payment_success') }}</section>@endif
     @php($wallet = app(\App\Services\AiCreditService::class)->displayWallet(auth()->user()))
+    @if(session('payment_success'))
+        <section class="panel" role="status">{{ session('payment_success') }}</section>
+    @elseif($checkout?->status === 'paid')
+        <section class="panel" role="status">
+            Payment confirmed. Your available balance is {{ $wallet['credits'] }} credits.
+            <a class="text-link" href="{{ route('billing.receipt', $checkout->reference) }}">View receipt</a>
+        </section>
+    @elseif($checkout?->status === 'pending')
+        <section class="panel" role="status">
+            Waiting for Paynow to confirm your payment.
+            <a class="text-link" href="{{ route('billing.show', $checkout->reference) }}">Check payment status</a>
+        </section>
+    @endif
     <p class="scanner-costs">Current plan: {{ app(\App\Services\PlanService::class)->current(auth()->user())->name }}</p>
     <header class="dashboard-welcome"><div><span>Your workspace</span><h1>Your next move.<br><em>Starts here.</em></h1></div><p>Check the CV you have, tailor it to a job,<br>or start something new.</p></header>
     <div class="dashboard-action-grid reference-feature-grid" aria-label="Dashboard tools">

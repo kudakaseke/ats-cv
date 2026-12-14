@@ -45,7 +45,12 @@ class ProcessPaynowNotification implements ShouldBeUnique, ShouldQueue
             if (! $payment->poll_url && ! $payment->merchant_trace) {
                 throw new RuntimeException('Paynow verification URL is unavailable.');
             }
-            $service->refresh($payment);
+            if ($service->refresh($payment) === false) {
+                // Leave the notification pending until a worker can verify it.
+                $this->release(45);
+
+                return;
+            }
             DB::table('payment_notifications')->where('id', $notification->id)
                 ->update(['processed_at' => now(), 'error' => null, 'updated_at' => now()]);
         } catch (Throwable $exception) {

@@ -33,7 +33,7 @@ class ImmediateSubscriptionCreditsTest extends TestCase
         app(PaymentService::class)->refresh($future);
         $this->assertSame('reversed', $future->fresh()->status);
         $this->assertFalse(Subscription::findOrFail($future->subscription_id)->credits_granted_upfront);
-        $this->assertSame(150, app(AiCreditService::class)->wallet($user)['credits']);
+        $this->assertSame(165, app(AiCreditService::class)->wallet($user)['credits']);
     }
 
     public function test_early_purchase_with_only_a_future_legacy_period_has_a_fully_backed_wallet(): void
@@ -45,11 +45,11 @@ class ImmediateSubscriptionCreditsTest extends TestCase
         $credits = app(AiCreditService::class);
         $this->assertSame(15, $credits->wallet($user)['credits']);
         $this->pay($user, 'monthly');
-        $this->assertSame(150, $credits->wallet($user)['credits']);
+        $this->assertSame(165, $credits->wallet($user)['credits']);
         for ($i = 0; $i < 15; $i++) {
             $credits->reserve($user, 'revamp', (string) Str::uuid(), []);
         }
-        $this->assertSame(0, $credits->wallet($user)['credits']);
+        $this->assertSame(15, $credits->wallet($user)['credits']);
     }
 
     protected function setUp(): void
@@ -85,18 +85,18 @@ class ImmediateSubscriptionCreditsTest extends TestCase
         $this->assertSame('2026-03-28', $secondPeriod->ends_at->toDateString());
         $this->assertSame('2027-03-28', $thirdPeriod->ends_at->toDateString());
         $this->assertTrue($thirdPeriod->starts_at->equalTo($secondPeriod->ends_at));
-        $this->assertSame(2775, app(AiCreditService::class)->wallet($user)['credits']);
+        $this->assertSame(2790, app(AiCreditService::class)->wallet($user)['credits']);
         app(PaymentService::class)->refresh($third);
         $this->travelTo($firstPeriod->ends_at->copy()->subSecond());
-        $this->assertSame(2775, app(AiCreditService::class)->wallet($user)['credits']);
+        $this->assertSame(2790, app(AiCreditService::class)->wallet($user)['credits']);
         $this->travelTo($firstPeriod->ends_at);
-        $this->assertSame(2550, app(AiCreditService::class)->wallet($user)['credits']);
+        $this->assertSame(2565, app(AiCreditService::class)->wallet($user)['credits']);
         $this->travelTo($secondPeriod->ends_at);
-        $this->assertSame(2400, app(AiCreditService::class)->wallet($user)['credits']);
+        $this->assertSame(2415, app(AiCreditService::class)->wallet($user)['credits']);
         $this->travelTo($thirdPeriod->ends_at->copy()->subSecond());
-        $this->assertSame(2400, app(AiCreditService::class)->wallet($user)['credits']);
+        $this->assertSame(2415, app(AiCreditService::class)->wallet($user)['credits']);
         $this->travelTo($thirdPeriod->ends_at);
-        $this->assertSame(0, app(AiCreditService::class)->wallet($user)['credits']);
+        $this->assertSame(15, app(AiCreditService::class)->wallet($user)['credits']);
         $this->assertDatabaseCount('subscriptions', 3);
     }
 
@@ -110,15 +110,15 @@ class ImmediateSubscriptionCreditsTest extends TestCase
             $op = $credits->reserve($user, 'analyse', (string) Str::uuid(), []);
             $credits->finish($user, $op->id, ['complete' => true]);
         }
-        $this->assertSame(250, $credits->wallet($user)['credits']);
+        $this->assertSame(265, $credits->wallet($user)['credits']);
         $this->statuses[$first->id] = 'reversed';
         app(PaymentService::class)->refresh($first);
-        $this->assertSame(150, $credits->wallet($user)['credits']);
+        $this->assertSame(165, $credits->wallet($user)['credits']);
         app(PaymentService::class)->refresh($first);
-        $this->assertSame(150, $credits->wallet($user)['credits']);
+        $this->assertSame(165, $credits->wallet($user)['credits']);
         $this->statuses[$next->id] = 'reversed';
         app(PaymentService::class)->refresh($next);
-        $this->assertSame(0, $credits->wallet($user)['credits']);
+        $this->assertSame(15, $credits->wallet($user)['credits']);
     }
 
     public function test_deferred_allowance_is_released_with_later_prepaid_credits_in_the_wallet(): void
@@ -132,12 +132,12 @@ class ImmediateSubscriptionCreditsTest extends TestCase
 
         $credits = app(AiCreditService::class);
         $period = Subscription::findOrFail($deferred->subscription_id);
-        $this->assertSame(2550, $credits->wallet($user)['credits']);
+        $this->assertSame(2565, $credits->wallet($user)['credits']);
         $this->travelTo($period->starts_at);
-        $this->assertSame(2625, $credits->wallet($user)['credits']);
-        $this->assertSame(2625, $credits->wallet($user)['credits']);
+        $this->assertSame(2640, $credits->wallet($user)['credits']);
+        $this->assertSame(2640, $credits->wallet($user)['credits']);
         $this->travelTo($period->ends_at);
-        $this->assertSame(2400, $credits->wallet($user)['credits']);
+        $this->assertSame(2415, $credits->wallet($user)['credits']);
     }
 
     public function test_failed_operations_restore_only_unexpired_funding_sources_after_early_renewal(): void
@@ -147,17 +147,17 @@ class ImmediateSubscriptionCreditsTest extends TestCase
         $credits = app(AiCreditService::class);
         $oldOperation = $credits->reserve($user, 'revamp', (string) Str::uuid(), []);
         $next = $this->pay($user, 'monthly');
-        $this->assertSame(365, $credits->wallet($user)['credits']);
+        $this->assertSame(380, $credits->wallet($user)['credits']);
         $credits->finish($user, $oldOperation->id, null);
-        $this->assertSame(375, $credits->wallet($user)['credits']);
+        $this->assertSame(390, $credits->wallet($user)['credits']);
         $operation = $credits->reserve($user, 'analyse', (string) Str::uuid(), []);
         $period = Subscription::findOrFail($next->subscription_id);
         $this->travelTo($period->starts_at->copy()->addSecond());
         $credits->finish($user, $operation->id, null);
-        $this->assertSame(150, $credits->wallet($user)['credits']);
+        $this->assertSame(165, $credits->wallet($user)['credits']);
         $credits->topup($user, 50, 'independent-purchased-credits');
         $this->travelTo($period->ends_at->copy()->addSecond());
-        $this->assertSame(50, $credits->wallet($user)['credits']);
+        $this->assertSame(65, $credits->wallet($user)['credits']);
     }
 
     public function test_failed_operation_cannot_restore_credits_from_a_refunded_period(): void
@@ -170,6 +170,6 @@ class ImmediateSubscriptionCreditsTest extends TestCase
         $this->statuses[$first->id] = 'reversed';
         app(PaymentService::class)->refresh($first);
         $credits->finish($user, $operation->id, null);
-        $this->assertSame(150, $credits->wallet($user)['credits']);
+        $this->assertSame(165, $credits->wallet($user)['credits']);
     }
 }

@@ -17,7 +17,7 @@ class BackfillAuditTrail extends Command
         $tables = [
             'billing_payments' => ['reference', 'provider', 'mode', 'status', 'kind', 'amount_cents', 'currency', 'credits', 'subscription_id', 'created_at', 'paid_at'],
             'subscriptions' => ['subscription_plan_id', 'status', 'starts_at', 'ends_at', 'funding_period'],
-            'ai_credit_transactions' => ['reference', 'type', 'subscription_delta', 'topup_delta', 'debt_delta', 'created_at'],
+            'ai_credit_transactions' => ['reference', 'type', 'subscription_delta', 'welcome_delta', 'topup_delta', 'debt_delta', 'created_at'],
             'ai_usage_logs' => ['ai_operation_id', 'feature', 'status', 'credits_charged', 'created_at'],
         ];
         foreach ($tables as $table => $fields) {

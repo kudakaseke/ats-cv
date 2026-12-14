@@ -13,11 +13,12 @@ use Illuminate\Support\Facades\DB;
 
 class PaymentService
 {
-    public function refresh(BillingPayment $payment): void
+    /** Returns false when another process holds the verification lock. */
+    public function refresh(BillingPayment $payment): bool
     {
         $verificationLock = Cache::lock('paynow-verification:'.$payment->id, 90);
         if (! $verificationLock->get()) {
-            throw new \RuntimeException('Payment verification is already in progress.');
+            return false;
         }
         try {
             if ($payment->provider !== 'paynow') {
@@ -39,6 +40,7 @@ class PaymentService
                     'verified:'.$confirmed->id.':'.$confirmed->status.':'.($confirmed->paid_at?->timestamp ?? 0));
             }
 
+            return true;
         } catch (\Throwable $exception) {
             app(AuditTrail::class)->record($payment->user_id, 'payment.verification_failed', 'BillingPayment', $payment->id,
                 ['reference' => $payment->reference, 'provider' => $payment->provider, 'mode' => $payment->mode, 'reason' => 'Provider confirmation could not be completed.']);

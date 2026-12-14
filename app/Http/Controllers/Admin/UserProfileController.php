@@ -55,8 +55,9 @@ class UserProfileController extends Controller
         }
         if ($tab === 'credits') {
             $data['creditTotals'] = DB::table('ai_credit_transactions')->where('user_id', $user)
-                ->selectRaw('coalesce(sum(case when subscription_delta > 0 then subscription_delta else 0 end + case when topup_delta > 0 then topup_delta else 0 end), 0) as awarded, coalesce(sum(case when type = ? then -subscription_delta - topup_delta else 0 end), 0) as expired', ['subscription_expired'])->first();
-            $data['consumed'] = DB::table('ai_operations')->where('user_id', $user)->where('status', 'completed')->sum(DB::raw('subscription_spent + topup_spent'));
+                ->where('type', '!=', 'welcome_carried_forward')
+                ->selectRaw('coalesce(sum(case when subscription_delta > 0 then subscription_delta else 0 end + case when topup_delta > 0 then topup_delta else 0 end + case when welcome_delta > 0 then welcome_delta else 0 end), 0) as awarded, coalesce(sum(case when type = ? then -subscription_delta - topup_delta else 0 end), 0) as expired', ['subscription_expired'])->first();
+            $data['consumed'] = DB::table('ai_operations')->where('user_id', $user)->where('status', 'completed')->sum(DB::raw('subscription_spent + welcome_spent + topup_spent'));
         }
         if ($tab === 'reviews') {
             $data['feedback'] = DB::table('customer_feedback')->where('user_id', $user)->latest('created_at')->paginate(25)->withQueryString();

@@ -25,7 +25,7 @@
     @foreach($scheduledSubscriptions as $scheduled)
         <section class="panel credit-summary"><h2>Next paid period: {{ $scheduled->plan->name }}</h2><p>Starts {{ $scheduled->starts_at->format('d M Y') }} and ends {{ $scheduled->ends_at->format('d M Y') }}. {{ $scheduled->credits_granted_upfront ? 'Credits from this purchase have already been added to your available balance.' : 'The new credit allowance becomes available when this period starts.' }}</p></section>
     @endforeach
-    <section class="panel credit-summary"><h2>My AI Credits</h2><strong>{{ $wallet['credits'] }} credits</strong><p>{{ $wallet['subscription_credits'] }} subscription/welcome credits &middot; {{ $wallet['topup_credits'] }} purchased credits.</p>@if($wallet['credit_debt'])<p>{{ $wallet['credit_debt'] }} credits deducted from available balance for a refunded purchase already used.</p>@endif</section>
+    <section class="panel credit-summary"><h2>My AI Credits</h2><strong>{{ $wallet['credits'] }} credits</strong><p>{{ $wallet['subscription_credits'] }} subscription/welcome credits @if($wallet['welcome_credits']) &middot; {{ $wallet['welcome_credits'] }} carried-over welcome credits @endif &middot; {{ $wallet['topup_credits'] }} purchased credits.</p>@if($wallet['credit_debt'])<p>{{ $wallet['credit_debt'] }} credits deducted from available balance for a refunded purchase already used.</p>@endif</section>
     <x-input-error :messages="$errors->get('billing')" class="my-4" />
     @if(session('billing_status'))<p class="my-4" role="status">{{ session('billing_status') }}</p>@endif
     </section>

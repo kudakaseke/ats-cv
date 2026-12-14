@@ -41,12 +41,13 @@ class SubscriptionCreditDisplayTest extends TestCase
         $this->assertSame('pending', $payment->status);
         $this->assertSame(0, app(AiCreditService::class)->wallet($user)['purchased_credits']);
 
+        $total = $credits + 15;
         $this->get(route('billing.show', $payment->reference))->assertRedirect(route('dashboard'))
-            ->assertSessionHas('payment_success', fn ($message) => str_contains($message, $credits.' credits'));
-        $this->get(route('dashboard'))->assertOk()->assertSee('Current plan: '.$name)->assertSee($credits.' credits')
-            ->assertSee('<strong x-text="available">'.$credits.'</strong>', false);
-        $this->getJson(route('ai.credits'))->assertOk()->assertJson(['credits' => $credits, 'purchased_credits' => $credits]);
-        $this->get(route('subscription'))->assertOk()->assertSee('Your current plan is '.$name)->assertSee($credits.' AI credits');
+            ->assertSessionHas('payment_success', fn ($message) => str_contains($message, $total.' credits'));
+        $this->get(route('dashboard'))->assertOk()->assertSee('Current plan: '.$name)->assertSee($total.' credits')
+            ->assertSee('<strong x-text="available">'.$total.'</strong>', false);
+        $this->getJson(route('ai.credits'))->assertOk()->assertJson(['credits' => $total, 'purchased_credits' => $credits, 'welcome_credits' => 15]);
+        $this->get(route('subscription'))->assertOk()->assertSee('Your current plan is '.$name)->assertSee($total.' AI credits');
         $this->get(route('account.activity'))->assertOk()->assertSee('Paid')->assertSee($payment->reference);
         $this->get(route('billing.show', $payment->reference))->assertRedirect(route('dashboard'));
         $this->assertDatabaseCount('subscriptions', 1);
@@ -56,7 +57,7 @@ class SubscriptionCreditDisplayTest extends TestCase
             $operation = $service->reserve($user, $feature, (string) Str::uuid(), ['fixture' => true]);
             $service->finish($user, $operation->id, ['complete' => true]);
         }
-        $this->getJson(route('ai.credits'))->assertJson(['credits' => $credits - 15, 'purchased_credits' => $credits - 15]);
+        $this->getJson(route('ai.credits'))->assertJson(['credits' => $total - 15, 'purchased_credits' => $credits - 15, 'welcome_credits' => 15]);
         $this->get(route('billing.show', $payment->reference))->assertRedirect(route('dashboard'));
         $this->getJson(route('ai.credits'))->assertJson(['purchased_credits' => $credits - 15]);
     }

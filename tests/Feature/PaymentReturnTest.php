@@ -35,11 +35,11 @@ class PaymentReturnTest extends TestCase
         $payment = $this->payment();
         $this->mock(PaynowGateway::class)->shouldReceive('status')->once()->andReturn('paid');
         $this->get(route('billing.show', $payment->reference))->assertRedirect(route('dashboard'))
-            ->assertSessionHas('payment_success', fn ($message) => str_contains($message, '150 credits'));
-        $this->get(route('dashboard'))->assertOk()->assertSee('150 credits')->assertSee('Payment successful');
+            ->assertSessionHas('payment_success', fn ($message) => str_contains($message, '165 credits'));
+        $this->get(route('dashboard'))->assertOk()->assertSee('165 credits')->assertSee('Payment successful');
         $this->get(route('billing.show', $payment->reference))->assertRedirect(route('dashboard'));
         $this->assertDatabaseCount('subscriptions', 1);
-        $this->assertSame(150, app(AiCreditService::class)->wallet(User::find($payment->user_id))['credits']);
+        $this->assertSame(165, app(AiCreditService::class)->wallet(User::find($payment->user_id))['credits']);
     }
 
     public function test_pending_return_never_trusts_success_query_parameters(): void
@@ -74,7 +74,7 @@ class PaymentReturnTest extends TestCase
         $payment = $this->payment();
         $this->mock(PaynowGateway::class)->shouldReceive('status')->once()->andReturn('paid');
         $this->postJson(route('billing.check', $payment->reference))->assertOk()
-            ->assertJson(['status' => 'paid', 'credits' => 150, 'redirect_url' => route('dashboard')]);
+            ->assertJson(['status' => 'paid', 'credits' => 165, 'redirect_url' => route('dashboard')]);
     }
 
     public function test_test_payments_do_not_activate_live_credits(): void

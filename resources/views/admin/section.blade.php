@@ -24,7 +24,7 @@
     @if($section === 'credits')
         <section class="admin-panel admin-data-panel">
             <header class="admin-panel-heading"><div><h2>Current credit balances by plan</h2><p>Live customer balance snapshot by current subscription plan; transaction totals above follow the selected dates.</p></div><span class="admin-period-label">Current snapshot</span></header>
-            <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Plan</th><th>Customers</th><th>Subscription credits remaining</th><th>Top-up credits remaining</th></tr></thead><tbody>
+            <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Plan</th><th>Customers</th><th>Subscription and welcome credits remaining</th><th>Top-up credits remaining</th></tr></thead><tbody>
                 @forelse($creditPlanBreakdown as $plan)<tr><td>{{ $plan->plan_name }}</td><td>{{ number_format($plan->customers) }}</td><td>{{ number_format($plan->subscription_credits) }}</td><td>{{ number_format($plan->topup_credits) }}</td></tr>@empty<tr><td colspan="4">No customer accounts recorded.</td></tr>@endforelse
             </tbody></table></div>
         </section>
@@ -57,6 +57,9 @@
                 @if($section === 'reviews')<td><form method="POST" action="{{ route('admin.feedback.moderate',$row->id) }}" class="admin-review-action">@csrf<select name="status"><option value="pending" @selected($row->status==='pending')>Pending</option><option value="approved" @selected($row->status==='approved')>Reviewed</option><option value="rejected" @selected($row->status==='rejected')>Closed</option></select><textarea name="admin_reply" maxlength="3000" placeholder="Optional private reply">{{ $row->admin_reply }}</textarea><button class="admin-primary-button">Save feedback</button></form></td>@endif
             </tr>@empty<tr><td colspan="{{ count($columns)+1 }}">No records yet.</td></tr>@endforelse
         </tbody></table></div>
+        @if($section === 'accounts')
+            @include('admin.partials.account-cards')
+        @endif
         @if(method_exists($rows,'links'))<div class="admin-pagination">{{ $rows->links() }}</div>@endif
     </section>
     @if($section === 'ai')<p class="admin-updated">Profit estimate requires verified revenue minus recorded AI costs. Payment processing fees and other operating expenses are not currently collected, so net profit is unavailable.</p>@endif

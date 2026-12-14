@@ -8,6 +8,8 @@ class BillingPayment extends Model
 {
     public const CHECKOUT_START_FAILED = 'Checkout could not be opened';
 
+    public const SESSION_CHECKOUT_REFERENCE = 'billing.paynow_checkout_reference';
+
     protected $guarded = ['id'];
 
     protected $hidden = ['poll_url', 'checkout_url'];

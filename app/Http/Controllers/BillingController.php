@@ -88,6 +88,8 @@ class BillingController extends Controller
         }
         if ($provider === 'paynow' && ! $payment->wasRecentlyCreated) {
             if ($payment->checkout_url && app(PaynowGateway::class)->safeUrl($payment->checkout_url)) {
+                $request->session()->put(BillingPayment::SESSION_CHECKOUT_REFERENCE, $payment->reference);
+
                 return redirect()->away($payment->checkout_url);
             }
 
@@ -95,8 +97,10 @@ class BillingController extends Controller
         }
         try {
             $gateway = app(PaynowGateway::class);
+            $checkoutUrl = $gateway->start($payment, $request->user()->email);
+            $request->session()->put(BillingPayment::SESSION_CHECKOUT_REFERENCE, $payment->reference);
 
-            return redirect()->away($gateway->start($payment, $request->user()->email));
+            return redirect()->away($checkoutUrl);
         } catch (\Throwable $exception) {
             $rejected = $exception instanceof \DomainException;
             $payment->failCheckoutStart($rejected);
@@ -113,15 +117,19 @@ class BillingController extends Controller
     public function show(Request $request, string $reference, PaymentService $service)
     {
         $payment = BillingPayment::where('reference', $reference)->where('user_id', $request->user()->id)->firstOrFail();
+        $paynowReturn = $request->routeIs('billing.paynow.return');
+        if ($paynowReturn) {
+            Log::info('Customer returned from Paynow checkout.', ['payment_id' => $payment->id, 'status' => $payment->status]);
+        }
 
         if ($payment->status === 'pending') {
             try {
-                $this->refreshOrQueue($payment, $service, $request->routeIs('billing.paynow.return'));
-                $payment->refresh();
+                $this->refreshOrQueue($payment, $service, $paynowReturn);
             } catch (\Throwable $exception) {
                 report($exception);
                 // Keep waiting for provider confirmation; a return URL alone is not proof of payment.
             }
+            $payment->refresh();
         }
         if (($payment->status === 'paid' && $payment->mode === 'live') || $payment->status === 'test_paid') {
             return $this->paidResponse($request, $payment);
@@ -174,6 +182,9 @@ class BillingController extends Controller
 
     private function paidResponse(Request $request, BillingPayment $payment)
     {
+        if ($request->session()->get(BillingPayment::SESSION_CHECKOUT_REFERENCE) === $payment->reference) {
+            $request->session()->forget(BillingPayment::SESSION_CHECKOUT_REFERENCE);
+        }
         $wallet = app(AiCreditService::class)->wallet($request->user());
         $plan = $payment->kind === 'topup' ? 'Credit top-up' : SubscriptionPlan::find($payment->subscription_plan_id)?->name;
         $message = 'Payment successful. '.($plan ?? 'Your plan').' is confirmed. Your available balance is '.$wallet['credits'].' credits.';
@@ -252,7 +263,9 @@ class BillingController extends Controller
             if (! $payment->poll_url && ! $payment->merchant_trace) {
                 throw new \RuntimeException('Paynow poll URL not yet available.');
             }
-            $service->refresh($payment);
+            if ($service->refresh($payment) === false) {
+                return response('Verification in progress', 503);
+            }
         } catch (\Throwable $exception) {
             DB::table('payment_notifications')->where('fingerprint', $fingerprint)->update(['error' => 'Provider verification unavailable']);
 

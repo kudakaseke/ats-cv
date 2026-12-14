@@ -254,7 +254,8 @@ class SectionController extends Controller
                 $customerCreditMovements = DB::table('ai_credit_transactions')->join('users','ai_credit_transactions.user_id','=','users.id')
                     ->where('users.role','user')->where('ai_credit_transactions.created_at','>=',$periodStart)->where('ai_credit_transactions.created_at','<',$periodEnd);
                 $creditMovements = (clone $customerCreditMovements)
-                    ->selectRaw('coalesce(sum(case when subscription_delta > 0 then subscription_delta else 0 end + case when topup_delta > 0 then topup_delta else 0 end),0) as allocated, coalesce(sum(case when subscription_delta < 0 then -subscription_delta else 0 end + case when topup_delta < 0 then -topup_delta else 0 end),0) as consumed')->first();
+                    ->where('ai_credit_transactions.type', '!=', 'welcome_carried_forward')
+                    ->selectRaw('coalesce(sum(case when subscription_delta > 0 then subscription_delta else 0 end + case when topup_delta > 0 then topup_delta else 0 end + case when welcome_delta > 0 then welcome_delta else 0 end),0) as allocated, coalesce(sum(case when subscription_delta < 0 then -subscription_delta else 0 end + case when topup_delta < 0 then -topup_delta else 0 end + case when welcome_delta < 0 then -welcome_delta else 0 end),0) as consumed')->first();
                 $creditRows = clone $customerCreditMovements;
                 $validStatuses = Subscription::availableStatuses();
                 $asOf = now();
@@ -277,18 +278,18 @@ class SectionController extends Controller
                     ->leftJoinSub($currentCreditPlans,'current_credit_plan','current_credit_plan.user_id','=','customer.id')
                     ->leftJoin('subscription_plans','subscription_plans.id','=','current_credit_plan.subscription_plan_id')
                     ->leftJoin('ai_wallets','ai_wallets.user_id','=','customer.id')
-                    ->selectRaw("coalesce(subscription_plans.name, 'Free') as plan_name, count(distinct customer.id) as customers, coalesce(sum(ai_wallets.subscription_credits),0) as subscription_credits, coalesce(sum(ai_wallets.topup_credits),0) as topup_credits")
+                    ->selectRaw("coalesce(subscription_plans.name, 'Free') as plan_name, count(distinct customer.id) as customers, coalesce(sum(ai_wallets.subscription_credits + ai_wallets.welcome_credits),0) as subscription_credits, coalesce(sum(ai_wallets.topup_credits),0) as topup_credits")
                     ->groupBy('subscription_plans.name')->orderBy('plan_name')->get();
                 $stats = [
                     'Credits added in selected period' => number_format((int) $creditMovements->allocated),
                     'Credits deducted in selected period' => number_format((int) $creditMovements->consumed),
                     'Credit transactions in selected period' => (clone $creditRows)->count(),
-                    'Credits remaining now' => number_format((int) DB::table('ai_wallets')->join('users','ai_wallets.user_id','=','users.id')->where('users.role','user')->sum(DB::raw('ai_wallets.subscription_credits + ai_wallets.topup_credits'))),
+                    'Credits remaining now' => number_format((int) DB::table('ai_wallets')->join('users','ai_wallets.user_id','=','users.id')->where('users.role','user')->sum(DB::raw('ai_wallets.subscription_credits + ai_wallets.welcome_credits + ai_wallets.topup_credits'))),
                     'Outstanding debt now' => number_format((int) DB::table('ai_wallets')->join('users','ai_wallets.user_id','=','users.id')->where('users.role','user')->sum('ai_wallets.credit_debt')),
                     'Expired allocations in selected period' => (clone $creditRows)->where('ai_credit_transactions.type','like','%expir%')->count(),
                 ];
-                $rows = $creditRows->select('users.name','users.email','ai_credit_transactions.type','ai_credit_transactions.subscription_delta','ai_credit_transactions.topup_delta','ai_credit_transactions.debt_delta','ai_credit_transactions.reference','ai_credit_transactions.created_at')->latest('ai_credit_transactions.created_at')->paginate(30)->withQueryString();
-                $columns = ['name' => 'Customer', 'email' => 'Email', 'type' => 'Transaction', 'subscription_delta' => 'Subscription credits', 'topup_delta' => 'Top-up credits', 'debt_delta' => 'Debt change', 'reference' => 'Reference', 'created_at' => 'Recorded'];
+                $rows = $creditRows->select('users.name','users.email','ai_credit_transactions.type','ai_credit_transactions.subscription_delta','ai_credit_transactions.welcome_delta','ai_credit_transactions.topup_delta','ai_credit_transactions.debt_delta','ai_credit_transactions.reference','ai_credit_transactions.created_at')->latest('ai_credit_transactions.created_at')->paginate(30)->withQueryString();
+                $columns = ['name' => 'Customer', 'email' => 'Email', 'type' => 'Transaction', 'subscription_delta' => 'Subscription credits', 'welcome_delta' => 'Welcome credits', 'topup_delta' => 'Top-up credits', 'debt_delta' => 'Debt change', 'reference' => 'Reference', 'created_at' => 'Recorded'];
                 break;
             case 'accounts':
                 $periodStart = $from;
@@ -313,6 +314,7 @@ class SectionController extends Controller
                     ->leftJoin('ai_wallets','users.id','=','ai_wallets.user_id')
                     ->leftJoinSub($currentAccountPlan,'current_account_plan','current_account_plan.user_id','=','users.id')
                     ->select('users.id','users.name','users.email','users.account_status','users.created_at','current_account_plan.name as plan','ai_wallets.subscription_credits','ai_wallets.topup_credits')
+                    ->addSelect('ai_wallets.welcome_credits')
                     ->selectSub(DB::table('account_sessions')->selectRaw('max(last_activity)')->whereColumn('account_sessions.user_id','users.id'),'last_activity')->distinct();
                 if ($search !== '') {
                     $q->where(fn ($x) => $x->where('users.name','like','%'.$search.'%')->orWhere('users.email','like','%'.$search.'%'));
@@ -339,7 +341,7 @@ class SectionController extends Controller
                     'Accounts with activity in selected period' => DB::table('audit_events')->join('users','audit_events.user_id','=','users.id')->where('users.role','user')->where('audit_events.created_at','>=',$periodStart)->where('audit_events.created_at','<',$periodEnd)->distinct('audit_events.user_id')->count('audit_events.user_id'),
                 ];
                 $rows = $q->orderByDesc('users.created_at')->paginate(25)->withQueryString();
-                $columns = ['name' => 'Name', 'email' => 'Email', 'plan' => 'Plan', 'account_status' => 'Status', 'subscription_credits' => 'Subscription credits', 'topup_credits' => 'Top-up credits', 'last_activity' => 'Last activity'];
+                $columns = ['name' => 'Name', 'email' => 'Email', 'plan' => 'Plan', 'account_status' => 'Status', 'subscription_credits' => 'Subscription credits', 'welcome_credits' => 'Welcome credits', 'topup_credits' => 'Top-up credits', 'last_activity' => 'Last activity'];
                 break;
             case 'reviews':
                 $filters = $request->validate(['rating' => 'nullable|integer|min:1|max:5', 'category' => 'nullable|in:cv_analysis,account,billing,complaint,suggestion,other', 'status' => 'nullable|in:pending,approved,rejected', 'from' => 'nullable|date', 'to' => 'nullable|date|after_or_equal:from']);

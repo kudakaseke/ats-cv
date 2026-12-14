@@ -8,10 +8,10 @@
         </tbody></table></div>{{ $payments->withQueryString()->links() }}
     </section>
     <section class="panel audit-panel"><h2>Credit ledger</h2><p>Positive values add credits; negative values use or remove credits. Debt reduces the available balance.</p>
-        <div class="audit-table-scroll"><table class="audit-table"><thead><tr><th>Date (UTC)</th><th>Action</th><th>Subscription / welcome</th><th>Purchased top-ups</th><th>Debt</th><th>Reference</th></tr></thead><tbody>
+        <div class="audit-table-scroll"><table class="audit-table"><thead><tr><th>Date (UTC)</th><th>Action</th><th>Subscription / welcome</th><th>Carried-over welcome</th><th>Purchased top-ups</th><th>Debt</th><th>Reference</th></tr></thead><tbody>
         @forelse($credits as $credit)
-            <tr><td>{{ $credit->created_at }}</td><td>{{ ucfirst(str_replace('_', ' ', $credit->type)) }}</td><td>{{ sprintf('%+d', $credit->subscription_delta) }}</td><td>{{ sprintf('%+d', $credit->topup_delta) }}</td><td>{{ sprintf('%+d', $credit->debt_delta) }}</td><td>{{ $credit->reference }}</td></tr>
-        @empty<tr><td colspan="6">No credit movements yet.</td></tr>@endforelse
+            <tr><td>{{ $credit->created_at }}</td><td>{{ ucfirst(str_replace('_', ' ', $credit->type)) }}</td><td>{{ sprintf('%+d', $credit->subscription_delta) }}</td><td>{{ sprintf('%+d', $credit->welcome_delta) }}</td><td>{{ sprintf('%+d', $credit->topup_delta) }}</td><td>{{ sprintf('%+d', $credit->debt_delta) }}</td><td>{{ $credit->reference }}</td></tr>
+        @empty<tr><td colspan="7">No credit movements yet.</td></tr>@endforelse
         </tbody></table></div>{{ $credits->withQueryString()->links() }}
     </section>
 </x-app-layout>

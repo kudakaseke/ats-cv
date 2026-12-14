@@ -72,7 +72,9 @@ class PaynowDayCheckoutTest extends TestCase
         $this->assertSame('paid', $payment->fresh()->status);
         $period = $user->subscriptions()->sole();
         $this->assertTrue($period->ends_at->equalTo($period->starts_at->copy()->addDay()));
-        $this->assertSame(15, app(AiCreditService::class)->wallet($user)['subscription_credits']);
+        $wallet = app(AiCreditService::class)->wallet($user);
+        $this->assertSame(15, $wallet['subscription_credits']);
+        $this->assertSame(30, $wallet['credits']);
     }
 
     public function test_unpaid_cancelled_and_awaiting_delivery_do_not_grant_day_credits(): void

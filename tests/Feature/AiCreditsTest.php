@@ -38,7 +38,7 @@ class AiCreditsTest extends TestCase
             'allocation_reference' => $original->allocation_reference, 'subscription_credits' => $original->subscription_credits,
             'topup_credits' => 50, 'expires_at' => $original->expires_at]);
         $this->actingAs($user)->get('/workspace/checker')->assertOk()->assertSee('Job-to-CV ATS Detector');
-        $this->getJson('/ai/credits')->assertOk()->assertJsonPath('credits', 50);
+        $this->getJson('/ai/credits')->assertOk()->assertJsonPath('credits', 65);
         $this->get('/dashboard')->assertOk();
         $this->get('/subscription')->assertOk();
         $this->assertSame(2, DB::table('ai_credit_transactions')->where('user_id', $user->id)->where('type', 'subscription_expired')->count());
@@ -60,10 +60,10 @@ class AiCreditsTest extends TestCase
         DB::table('ai_operations')->where('user_id', $user->id)->update(['allocation_reference' => $oldReference]);
         DB::table('ai_credit_transactions')->where('reference', 'like', 'subscription:'.$subscription->id.':%')->delete();
         config(['ai_credits.plans.annual' => 2400]);
-        $this->assertSame(2380, $this->credits()->wallet($user)['credits']);
+        $this->assertSame(2395, $this->credits()->wallet($user)['credits']);
         $this->credits()->finish($user, $operation->id, null);
-        $this->assertSame(2390, $this->credits()->wallet($user)['credits']);
-        $this->assertSame(2390, $this->credits()->wallet($user)['credits']);
+        $this->assertSame(2405, $this->credits()->wallet($user)['credits']);
+        $this->assertSame(2405, $this->credits()->wallet($user)['credits']);
     }
 
     protected function setUp(): void
@@ -123,20 +123,53 @@ class AiCreditsTest extends TestCase
             ->where('user_id', $user->id)->where('type', 'welcome')->count());
     }
 
+    public function test_first_purchase_preserves_unspent_welcome_credits_and_pending_welcome_refunds(): void
+    {
+        $user = User::factory()->create();
+        $this->useCredits($user, 'analyse');
+        $pending = $this->credits()->reserve($user, 'analyse', (string) Str::uuid(), []);
+        $this->paid($user);
+        $this->assertSame(155, $this->credits()->wallet($user)['credits']);
+        $this->credits()->finish($user, $pending->id, null);
+        $this->assertSame(160, $this->credits()->wallet($user)['credits']);
+        $this->travel(32)->days();
+        $this->assertSame(10, $this->credits()->wallet($user)['credits']);
+        $this->useCredits($user);
+        $this->assertSame(0, $this->credits()->wallet($user)['credits']);
+        $this->assertDatabaseHas('ai_usage_logs', ['user_id' => $user->id, 'feature' => 'revamp', 'credits_charged' => 10]);
+    }
+
+    public function test_legacy_credit_repair_restores_only_the_unused_welcome_balance_once(): void
+    {
+        $user = User::factory()->create();
+        $this->useCredits($user, 'analyse');
+        DB::table('ai_credit_transactions')->insert(['user_id' => $user->id, 'reference' => 'legacy-allocation',
+            'type' => 'subscription_allocation', 'subscription_delta' => 140, 'topup_delta' => 0, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('ai_wallets')->where('user_id', $user->id)->update(['subscription_credits' => 150, 'allocation_reference' => 'legacy-allocation']);
+
+        $repair = require database_path('migrations/2026_12_14_000001_restore_unused_welcome_credits.php');
+        $repair->up();
+        $repair->up();
+
+        $this->assertSame(160, $this->credits()->wallet($user)['credits']);
+        $this->assertSame(1, DB::table('ai_credit_transactions')->where('type', 'welcome_restored')->count());
+        $this->assertDatabaseHas('ai_credit_transactions', ['type' => 'welcome_restored', 'welcome_delta' => 10]);
+    }
+
     public function test_monthly_workflow_costs_fifteen_and_only_paid_renewal_restores_allowance(): void
     {
         $user = User::factory()->create();
         $this->paid($user);
-        $this->assertSame(150, $this->credits()->wallet($user)['credits']);
+        $this->assertSame(165, $this->credits()->wallet($user)['credits']);
         $this->assertSame(150, $this->credits()->wallet($user)['purchased_credits']);
         $this->useCredits($user, 'analyse');
         $this->useCredits($user);
-        $this->assertSame(135, $this->credits()->wallet($user)['credits']);
+        $this->assertSame(150, $this->credits()->wallet($user)['credits']);
         $this->credits()->topup($user, 50, 'paid-topup-one');
         $this->travel(32)->days();
-        $this->assertSame(50, $this->credits()->wallet($user)['credits']);
+        $this->assertSame(65, $this->credits()->wallet($user)['credits']);
         $this->paid($user);
-        $this->assertSame(200, $this->credits()->wallet($user)['credits']);
+        $this->assertSame(215, $this->credits()->wallet($user)['credits']);
         $this->assertSame(50, $this->credits()->wallet($user)['topup_credits']);
     }
 
@@ -145,18 +178,18 @@ class AiCreditsTest extends TestCase
         $this->travelTo(now()->setDate(2026, 1, 31)->startOfDay());
         $user = User::factory()->create();
         $this->paid($user, 'annual');
-        $this->assertSame(2400, $this->credits()->wallet($user)['credits']);
+        $this->assertSame(2415, $this->credits()->wallet($user)['credits']);
         $this->useCredits($user);
         $this->travelTo(now()->setDate(2026, 2, 28));
-        $this->assertSame(2390, $this->credits()->wallet($user)['credits']);
+        $this->assertSame(2405, $this->credits()->wallet($user)['credits']);
         $this->useCredits($user);
         $this->travelTo(now()->setDate(2026, 3, 30));
-        $this->assertSame(2380, $this->credits()->wallet($user)['credits']);
+        $this->assertSame(2395, $this->credits()->wallet($user)['credits']);
         $this->travelTo(now()->setDate(2026, 3, 31));
-        $this->assertSame(2380, $this->credits()->wallet($user)['credits']);
+        $this->assertSame(2395, $this->credits()->wallet($user)['credits']);
         $this->credits()->topup($user, 100, 'annual-topup');
         $this->travelTo(now()->setDate(2027, 1, 31));
-        $this->assertSame(100, $this->credits()->wallet($user)['credits']);
+        $this->assertSame(115, $this->credits()->wallet($user)['credits']);
     }
 
     public function test_failed_request_restores_exact_buckets_once_and_completed_retries_are_cached(): void
@@ -187,9 +220,9 @@ class AiCreditsTest extends TestCase
         $this->paid($user, 'annual');
         $operation = $this->credits()->reserve($user, 'revamp', (string) Str::uuid(), []);
         $this->travel(32)->days();
-        $this->assertSame(2390, $this->credits()->wallet($user)['credits']);
+        $this->assertSame(2405, $this->credits()->wallet($user)['credits']);
         $this->credits()->finish($user, $operation->id, null);
-        $this->assertSame(2400, $this->credits()->wallet($user)['credits']);
+        $this->assertSame(2415, $this->credits()->wallet($user)['credits']);
         $this->assertSame(0, $this->credits()->wallet($user)['topup_credits']);
     }
 

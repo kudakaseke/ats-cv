@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Jobs\ProcessPaynowNotification;
+use App\Jobs\RefreshPayment;
 use App\Models\BillingPayment;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
@@ -89,7 +90,7 @@ class PaynowLifecycleTest extends TestCase
         $this->assertSame(15, app(AiCreditService::class)->wallet($customer)['credits']);
         $this->notify($payment, $this->payload($payment))->assertOk();
         $this->notify($payment, $this->payload($payment))->assertOk();
-        $this->assertSame($credits, app(AiCreditService::class)->wallet($customer)['credits']);
+        $this->assertSame($credits + 15, app(AiCreditService::class)->wallet($customer)['credits']);
         $this->assertDatabaseHas('billing_payments', ['id' => $payment->id, 'user_id' => $customer->id, 'status' => 'paid', 'credits' => $credits]);
         $this->assertDatabaseHas('ai_credit_transactions', ['user_id' => $customer->id, 'type' => 'subscription_allocation']);
         $admin = User::factory()->create(['role' => 'super_admin', 'account_status' => 'active']);
@@ -116,7 +117,33 @@ class PaynowLifecycleTest extends TestCase
                 ->assertRedirect($url)->assertSessionHas('billing_status', fn ($message) => str_contains($message, 'confirmed this live payment'));
         }
         $this->assertSame('paid', $payment->fresh()->status);
-        $this->assertSame($payment->credits, app(AiCreditService::class)->wallet($customer)['credits']);
+        $this->assertSame($payment->credits + 15, app(AiCreditService::class)->wallet($customer)['credits']);
+        $this->assertDatabaseCount('subscriptions', 1);
+        $this->assertDatabaseCount('billing_receipts', 1);
+    }
+
+    public function test_dashboard_recovers_payment_status_when_the_paynow_browser_return_is_interrupted(): void
+    {
+        $customer = User::factory()->create();
+        $checkoutUrl = 'https://www.paynow.co.zw/Payment/Confirm';
+        $pollUrl = 'https://www.paynow.co.zw/interface/checkpayment?guid=dashboard-recovery';
+        Http::fake([
+            '*/interface/initiatetransaction' => Http::response($this->signed(['status' => 'Ok', 'browserurl' => $checkoutUrl, 'pollurl' => $pollUrl])),
+            $pollUrl => fn () => Http::response($this->signed($this->payload(BillingPayment::sole()))),
+        ]);
+
+        $this->actingAs($customer)->post(route('billing.start', ['provider' => 'paynow', 'plan' => 'monthly']), ['billing_consent' => 1])
+            ->assertRedirect($checkoutUrl);
+        $payment = BillingPayment::sole();
+        $this->get(route('dashboard'))->assertOk()->assertSee('Waiting for Paynow to confirm')
+            ->assertSee(route('billing.show', $payment->reference), false);
+        Http::assertSentCount(1);
+
+        $this->notify($payment, $this->payload($payment))->assertOk();
+        $this->get(route('dashboard'))->assertOk()->assertSee('Payment confirmed. Your available balance is 165 credits.')
+            ->assertSee(route('billing.receipt', $payment->reference), false);
+        $this->get(route('dashboard'))->assertOk()->assertDontSee('Payment confirmed. Your available balance');
+        Http::assertSentCount(2);
         $this->assertDatabaseCount('subscriptions', 1);
         $this->assertDatabaseCount('billing_receipts', 1);
     }
@@ -141,9 +168,10 @@ class PaynowLifecycleTest extends TestCase
         $lock = Cache::lock('paynow-verification:'.$payment->id, 90);
         $this->assertTrue($lock->get());
         try {
-            $this->notify($payment, $this->payload($payment))->assertStatus(503);
+            $this->notify($payment, $this->payload($payment))->assertStatus(503)->assertSee('Verification in progress');
             Http::assertNothingSent();
             $this->assertNull(DB::table('payment_notifications')->sole()->processed_at);
+            $this->assertNull(DB::table('payment_notifications')->sole()->error);
         } finally {
             $lock->release();
         }
@@ -220,7 +248,7 @@ class PaynowLifecycleTest extends TestCase
         config(['ai_credits.plans.monthly' => 100]);
         Http::fake(['*' => Http::response($this->signed($this->payload($payment)))]);
         app(PaymentService::class)->refresh($payment);
-        $this->assertSame(150, app(AiCreditService::class)->wallet(User::findOrFail($payment->user_id))['credits']);
+        $this->assertSame(165, app(AiCreditService::class)->wallet(User::findOrFail($payment->user_id))['credits']);
     }
 
     public function test_callback_limits_isolate_transactions_on_a_shared_provider_ip(): void
@@ -301,7 +329,7 @@ class PaynowLifecycleTest extends TestCase
         $this->assertDatabaseCount('billing_receipts', 1);
         $this->assertDatabaseCount('payment_notifications', 1);
         $this->assertSame(1, DB::table('ai_credit_transactions')->where('type', 'subscription_allocation')->count());
-        $this->assertSame(150, app(AiCreditService::class)->wallet(User::findOrFail($payment->user_id))['credits']);
+        $this->assertSame(165, app(AiCreditService::class)->wallet(User::findOrFail($payment->user_id))['credits']);
         $this->assertDatabaseCount('billing_messages', 2);
     }
 
@@ -333,7 +361,7 @@ class PaynowLifecycleTest extends TestCase
         $this->actingAs(User::findOrFail($payment->user_id))->get('/payments/'.$payment->reference)->assertRedirect(route('dashboard'));
         $this->notify($payment, $this->payload($payment))->assertOk();
         $this->assertDatabaseCount('subscriptions', 1);
-        $this->assertSame(225, app(AiCreditService::class)->wallet(User::findOrFail($payment->user_id))['credits']);
+        $this->assertSame(240, app(AiCreditService::class)->wallet(User::findOrFail($payment->user_id))['credits']);
         $other = $this->payment('annual');
         Http::swap(new Factory);
         Http::preventStrayRequests();
@@ -343,7 +371,7 @@ class PaynowLifecycleTest extends TestCase
         $payment->update(['next_check_at' => now()->addDay()]);
         $this->artisan('billing:reconcile')->assertSuccessful();
         $this->assertSame('paid', $other->fresh()->status);
-        $this->assertSame(2400, app(AiCreditService::class)->wallet(User::findOrFail($other->user_id))['credits']);
+        $this->assertSame(2415, app(AiCreditService::class)->wallet(User::findOrFail($other->user_id))['credits']);
     }
 
     public static function mismatches(): array
@@ -439,9 +467,9 @@ class PaynowLifecycleTest extends TestCase
         $expected = $slug === 'annual' ? $end->copy()->addYearNoOverflow() : $end->copy()->addMonthNoOverflow();
         $this->assertTrue($renewal->ends_at->equalTo($expected));
         $this->assertSame(1, DB::table('ai_credit_transactions')->where('type', 'subscription_allocation')->count());
-        $this->assertSame($credits * 2, app(AiCreditService::class)->wallet($user)['credits']);
+        $this->assertSame($credits * 2 + 15, app(AiCreditService::class)->wallet($user)['credits']);
         $this->travelTo($end->copy()->addSecond());
-        $this->assertSame($credits, app(AiCreditService::class)->wallet($user)['credits']);
+        $this->assertSame($credits + 15, app(AiCreditService::class)->wallet($user)['credits']);
         $this->assertSame(1, DB::table('ai_credit_transactions')->where('type', 'subscription_allocation')->count());
         $this->assertSame(1, DB::table('ai_credit_transactions')->where('type', 'subscription_upfront')->count());
     }
@@ -456,7 +484,7 @@ class PaynowLifecycleTest extends TestCase
         $service->refresh($payment->fresh());
         $service->refresh($payment->fresh());
         $this->assertSame('reversed', $payment->fresh()->status);
-        $this->assertSame(0, app(AiCreditService::class)->wallet(User::findOrFail($payment->user_id))['credits']);
+        $this->assertSame(15, app(AiCreditService::class)->wallet(User::findOrFail($payment->user_id))['credits']);
         $this->assertDatabaseCount('subscriptions', 1);
     }
 
@@ -606,9 +634,9 @@ class PaynowLifecycleTest extends TestCase
         Http::fake(['*' => Http::response($this->signed($this->payload($payment)))]);
         app(PaymentService::class)->refresh($payment);
         $this->assertTrue(Subscription::findOrFail($payment->fresh()->subscription_id)->starts_at->equalTo($end));
-        $this->assertSame(2625, app(AiCreditService::class)->wallet($user)['credits']);
+        $this->assertSame(2640, app(AiCreditService::class)->wallet($user)['credits']);
         $this->travelTo($end->copy()->addSecond());
-        $this->assertSame(225, app(AiCreditService::class)->wallet($user)['credits']);
+        $this->assertSame(240, app(AiCreditService::class)->wallet($user)['credits']);
     }
 
     public function test_unconfirmed_live_currency_cannot_contact_paynow(): void
@@ -634,6 +662,43 @@ class PaynowLifecycleTest extends TestCase
         Http::fake(['*' => Http::response($this->signed($this->payload($payment)))]);
         $job->handle(app(PaymentService::class));
         $job->handle(app(PaymentService::class));
+        Http::assertSentCount(1);
+        $this->assertSame('paid', $payment->fresh()->status);
+        $this->assertDatabaseCount('subscriptions', 1);
+        $this->assertDatabaseCount('billing_receipts', 1);
+    }
+
+    public function test_queued_verification_defers_while_another_process_is_checking_the_payment(): void
+    {
+        Queue::fake();
+        config(['performance.queue_payment_checks' => true]);
+        $payment = $this->payment();
+        $this->notify($payment, $this->payload($payment))->assertOk();
+        $fingerprint = DB::table('payment_notifications')->sole()->fingerprint;
+        $notification = (new ProcessPaynowNotification($fingerprint))->withFakeQueueInteractions();
+        $scheduled = (new RefreshPayment($payment->id))->withFakeQueueInteractions();
+        $service = app(PaymentService::class);
+        $lock = Cache::lock('paynow-verification:'.$payment->id, 90);
+        $this->assertTrue($lock->get());
+
+        try {
+            $notification->handle($service);
+            $scheduled->handle($service);
+            $notification->assertReleased(45);
+            $scheduled->assertReleased(45);
+            $this->assertDatabaseHas('payment_notifications', ['fingerprint' => $fingerprint, 'processed_at' => null, 'error' => null]);
+
+            $this->actingAs(User::findOrFail($payment->user_id))->get(route('billing.paynow.return', $payment->reference))
+                ->assertOk()->assertSee('Confirming your payment automatically');
+            Http::assertNothingSent();
+        } finally {
+            $lock->release();
+        }
+
+        Http::fake(['*' => Http::response($this->signed($this->payload($payment)))]);
+        $notification->handle($service);
+        $notification->handle($service);
+        $this->get(route('billing.paynow.return', $payment->reference))->assertRedirect(route('dashboard'));
         Http::assertSentCount(1);
         $this->assertSame('paid', $payment->fresh()->status);
         $this->assertDatabaseCount('subscriptions', 1);
