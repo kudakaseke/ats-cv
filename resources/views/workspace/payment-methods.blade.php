@@ -33,7 +33,6 @@
                                 x-text="submitting ? 'Opening Paynow…' : $el.dataset.label"
                                 data-label="Pay US${{ number_format($plan->price_cents / 100, 2) }} with Paynow">Pay US${{ number_format($plan->price_cents / 100, 2) }} with Paynow</button>
                         </div>
-                        <p class="checkout-notice">Credits are added after Paynow confirms your payment. If you cancel, no credits are added.</p>
                     @else
                         <button class="btn btn-outline" type="button" disabled>Paynow — {{ $credentialsPresent ? 'currently disabled' : 'not configured' }}</button>
                     @endif
