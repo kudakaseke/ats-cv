@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Jobs\ProcessPaynowNotification;
 use App\Jobs\RefreshPayment;
+use App\Mail\BillingNotice;
 use App\Models\BillingPayment;
 use App\Models\Subscription;
 use App\Models\SubscriptionPlan;
@@ -15,13 +16,17 @@ use Database\Seeders\SubscriptionPlanSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
+use Illuminate\Mail\Events\MessageSending;
+use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Smalot\PdfParser\Parser;
 use Tests\TestCase;
 
 class PaynowLifecycleTest extends TestCase
@@ -72,7 +77,8 @@ class PaynowLifecycleTest extends TestCase
     #[DataProvider('paidPlans')]
     public function test_each_plan_checkout_confirms_credits_and_shows_the_customer_in_admin(string $slug, int $credits): void
     {
-        config(['billing.paynow.callback_url' => 'https://callbacks.example.com', 'billing.paynow.return_url' => 'https://app.example.com']);
+        config(['billing.paynow.callback_url' => 'https://callbacks.example.com', 'billing.paynow.return_url' => 'https://app.example.com',
+            'performance.background_connection' => 'database']);
         $customer = User::factory()->create();
         Http::fake(function ($request) {
             if (str_contains($request->url(), 'initiatetransaction')) {
@@ -93,6 +99,8 @@ class PaynowLifecycleTest extends TestCase
         $this->assertSame($credits + 15, app(AiCreditService::class)->wallet($customer)['credits']);
         $this->assertDatabaseHas('billing_payments', ['id' => $payment->id, 'user_id' => $customer->id, 'status' => 'paid', 'credits' => $credits]);
         $this->assertDatabaseHas('ai_credit_transactions', ['user_id' => $customer->id, 'type' => 'subscription_allocation']);
+        $this->assertDatabaseCount('jobs', 1);
+        $this->assertDatabaseHas('jobs', ['queue' => 'billing']);
         $admin = User::factory()->create(['role' => 'super_admin', 'account_status' => 'active']);
         $this->actingAs($admin, 'admin')->withSession(['admin_2fa_verified_at' => now()->timestamp])
             ->get(route('admin.users.payments', $customer->id))->assertOk()->assertSee($payment->reference)
@@ -319,9 +327,11 @@ class PaynowLifecycleTest extends TestCase
 
     public function test_duplicate_notifications_and_returns_allocate_once_and_create_one_receipt(): void
     {
+        Mail::fake();
         $payment = $this->payment();
         Http::fake(['*' => Http::response($this->signed($this->payload($payment)))]);
         $this->notify($payment, $this->payload($payment))->assertOk();
+        Mail::assertSentCount(1);
         $this->notify($payment, $this->payload($payment))->assertOk();
         $this->actingAs(User::findOrFail($payment->user_id))->get('/payments/'.$payment->reference)->assertRedirect(route('dashboard'));
         $this->get('/payments/'.$payment->reference)->assertRedirect(route('dashboard'));
@@ -330,7 +340,23 @@ class PaynowLifecycleTest extends TestCase
         $this->assertDatabaseCount('payment_notifications', 1);
         $this->assertSame(1, DB::table('ai_credit_transactions')->where('type', 'subscription_allocation')->count());
         $this->assertSame(165, app(AiCreditService::class)->wallet(User::findOrFail($payment->user_id))['credits']);
-        $this->assertDatabaseCount('billing_messages', 2);
+        $this->assertDatabaseCount('billing_messages', 1);
+
+        $this->artisan('billing:maintain')->assertSuccessful();
+        $this->artisan('billing:maintain')->assertSuccessful();
+        Mail::assertSentCount(1);
+        Mail::assertSent(BillingNotice::class, function (BillingNotice $notice) use ($payment) {
+            $notice->assertSeeInHtml('Your payment is confirmed');
+            $notice->assertSeeInHtml('Your Monthly subscription is confirmed');
+            $notice->assertSeeInText('Receipt ATS-'.$payment->id.' is attached as Receipt.pdf.');
+            $attachment = $notice->attachments()[0];
+            $this->assertSame('Receipt.pdf', $attachment->as);
+            $this->assertSame('application/pdf', $attachment->mime);
+            $bytes = $attachment->attachWith(fn () => null, fn ($data) => $data());
+            $this->assertStringStartsWith('%PDF-', $bytes);
+
+            return $notice->hasTo(User::findOrFail($payment->user_id)->email);
+        });
     }
 
     public function test_verified_topup_callback_adds_exact_credits_once_and_records_clear_receipt_email(): void
@@ -499,8 +525,16 @@ class PaynowLifecycleTest extends TestCase
         $this->post('/laravel/access-admin/billing/'.$payment->reference.'/reconcile')->assertForbidden();
         $this->post('/laravel/access-admin/billing/'.$payment->reference.'/review')->assertForbidden();
         $this->post('/subscriptions/'.$payment->fresh()->subscription_id.'/cancel-renewal')->assertNotFound();
-        $this->actingAs(User::findOrFail($payment->user_id))->get('/payments/'.$payment->reference.'/receipt')
-            ->assertOk()->assertSee('ATS-'.$payment->id)->assertSee($payment->reference)->assertSee('not a tax invoice');
+        $receipt = $this->actingAs(User::findOrFail($payment->user_id))->get('/payments/'.$payment->reference.'/receipt')
+            ->assertOk()->assertHeader('Content-Type', 'application/pdf')->assertDownload('Receipt-ATS-'.$payment->id.'.pdf');
+        $this->assertStringStartsWith('%PDF-', $receipt->getContent());
+        $document = (new Parser)->parseContent($receipt->getContent());
+        $this->assertCount(1, $document->getPages());
+        $text = $document->getText();
+        $this->assertStringContainsString('ATS-'.$payment->id, $text);
+        $this->assertStringContainsString($payment->reference, $text);
+        $this->assertStringContainsString('USD 4.75', $text);
+        $this->assertStringContainsString('Payment history', $text);
         $other->forceFill(['is_admin' => true, 'role' => 'super_admin', 'account_status' => 'active'])->save();
         $this->actingAs($other, 'admin')->withSession(['admin_2fa_verified_at' => now()->timestamp])
             ->get('/laravel/access-admin/billing')->assertOk()->assertSee($payment->reference);
@@ -523,6 +557,38 @@ class PaynowLifecycleTest extends TestCase
         $this->assertSame('expired', $subscription->fresh()->status);
         $this->assertSame(1, DB::table('billing_messages')->where('event_key', 'subscription:'.$subscription->id.':expired')->count());
         $this->assertSame(0, DB::table('billing_messages')->whereNull('sent_at')->count());
+    }
+
+    public function test_renewal_reminder_requires_low_credits_and_an_ending_paid_period(): void
+    {
+        Mail::fake();
+        $payment = $this->payment();
+        Http::fake(['*' => Http::response($this->signed($this->payload($payment)))]);
+        app(PaymentService::class)->refresh($payment);
+        $subscription = Subscription::findOrFail($payment->fresh()->subscription_id);
+        $wallet = DB::table('ai_wallets')->where('user_id', $payment->user_id);
+        $wallet->update(['subscription_credits' => 5, 'welcome_credits' => 0]);
+        $key = 'subscription:'.$subscription->id.':renewal';
+
+        $this->travelTo($subscription->ends_at->copy()->subDays(4));
+        $this->artisan('billing:maintain')->assertSuccessful();
+        $this->assertDatabaseMissing('billing_messages', ['event_key' => $key]);
+
+        $this->travelTo($subscription->ends_at->copy()->subDays(2));
+        $wallet->update(['welcome_credits' => 10]);
+        $this->artisan('billing:maintain')->assertSuccessful();
+        $this->assertDatabaseMissing('billing_messages', ['event_key' => $key]);
+
+        $wallet->update(['welcome_credits' => 0]);
+        $this->artisan('billing:maintain')->assertSuccessful();
+        $this->artisan('billing:maintain')->assertSuccessful();
+        $this->assertSame(1, DB::table('billing_messages')->where('event_key', $key)->count());
+        Mail::assertSentCount(2);
+        Mail::assertSent(BillingNotice::class, function (BillingNotice $notice) {
+            return $notice->subjectLine === 'Your ATS CV Detector plan ends soon'
+                && str_contains($notice->messageText, '5 AI credits available')
+                && $notice->attachments() === [];
+        });
     }
 
     public function test_signed_notification_recovers_poll_url_after_initialization_timeout(): void
@@ -586,12 +652,41 @@ class PaynowLifecycleTest extends TestCase
     {
         $payment = $this->payment();
         Http::fake(['*' => Http::response($this->signed($this->payload($payment)))]);
+        Event::fake([MessageSent::class]);
+        $attempts = 0;
+        Event::listen(MessageSending::class, function () use (&$attempts): void {
+            if (++$attempts === 1) {
+                throw new \RuntimeException('Mail unavailable');
+            }
+        });
         app(PaymentService::class)->refresh($payment);
-        Mail::shouldReceive('raw')->twice()->andThrow(new \RuntimeException('Mail unavailable'));
-        $this->artisan('billing:maintain')->assertSuccessful();
         $this->assertSame('paid', $payment->fresh()->status);
-        $this->assertSame(2, DB::table('billing_messages')->whereNull('sent_at')->count());
-        $this->assertSame(2, DB::table('billing_messages')->where('attempts', 1)->count());
+        $this->assertSame(1, DB::table('billing_messages')->whereNull('sent_at')->count());
+        $this->assertSame(1, DB::table('billing_messages')->where('attempts', 1)->count());
+
+        $this->travel(5)->minutes();
+        $this->artisan('billing:maintain')->assertSuccessful();
+        Event::assertDispatchedTimes(MessageSent::class, 1);
+        $this->assertDatabaseHas('billing_messages', ['attempts' => 2]);
+    }
+
+    public function test_rolled_back_confirmation_does_not_queue_a_payment_email(): void
+    {
+        Queue::fake();
+        $payment = $this->payment();
+        Http::fake(['*' => Http::response($this->signed($this->payload($payment)))]);
+
+        DB::beginTransaction();
+        try {
+            app(PaymentService::class)->refresh($payment);
+            $this->assertDatabaseCount('billing_messages', 1);
+            Queue::assertNothingPushed();
+        } finally {
+            DB::rollBack();
+        }
+
+        $this->assertDatabaseCount('billing_messages', 0);
+        Queue::assertNothingPushed();
     }
 
     public function test_admin_refund_review_never_invents_a_refund_or_changes_verified_payment(): void
@@ -772,13 +867,19 @@ class PaynowLifecycleTest extends TestCase
 
     public function test_confirmed_cancelled_renewal_preserves_current_access_and_allowance(): void
     {
+        Event::fake([MessageSent::class]);
         $payment = $this->payment();
         $user = User::findOrFail($payment->user_id);
         $subscription = $user->subscriptions()->create(['subscription_plan_id' => $payment->subscription_plan_id,
             'status' => 'active', 'starts_at' => now()->subDays(5), 'ends_at' => now()->addDays(20)]);
         $before = app(AiCreditService::class)->wallet($user)['credits'];
         Http::fake(['*' => Http::response($this->signed($this->payload($payment, 'Cancelled')))]);
-        app(PaymentService::class)->refresh($payment);
+        $notification = $this->payload($payment, 'Cancelled');
+        $this->notify($payment, $notification)->assertOk();
+        Event::assertDispatched(MessageSent::class, fn (MessageSent $event) => $event->message->getSubject() === 'Payment update: cancelled');
+        $this->notify($payment, $notification)->assertOk();
+        $this->artisan('billing:maintain')->assertSuccessful();
+        Event::assertDispatchedTimes(MessageSent::class, 1);
         $this->assertSame('cancelled', $payment->fresh()->status);
         $this->assertSame('active', $subscription->fresh()->status);
         $this->assertSame($before, app(AiCreditService::class)->wallet($user)['credits']);

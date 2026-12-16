@@ -3,10 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Services\AiCreditService;
 use App\Services\CvPdfExtractor;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class CvCheckerTest extends TestCase
@@ -110,6 +112,37 @@ class CvCheckerTest extends TestCase
         $this->get('/get-started')->assertOk()->assertSee('Your tailored CV is ready.');
         $this->post('/checker/edit', ['resume_text' => 'Alex', 'generated' => '1'], ['Accept' => 'application/json'])
             ->assertUnprocessable()->assertJsonValidationErrors(['original_resume_text', 'job_description']);
+    }
+
+    public function test_editor_handoff_and_token_refresh_require_the_signed_in_account(): void
+    {
+        $this->getJson('/checker/session')->assertUnauthorized();
+        $user = User::factory()->create();
+        $session = $this->actingAs($user)->getJson('/checker/session')->assertOk()->assertJsonPath('user_id', $user->id);
+        $this->assertNotEmpty($session->json('csrf'));
+        $this->assertTrue($session->headers->hasCacheControlDirective('no-store'));
+
+        $this->postJson('/checker/edit', ['resume_text' => "Alex Morgan\nSkills\nPHP"])
+            ->assertOk()->assertJsonPath('redirect', '/get-started')->assertSessionHas('cv_builder.data.skills', 'PHP');
+    }
+
+    public function test_reopening_a_completed_revamp_recovers_the_owners_draft_without_spending_credits(): void
+    {
+        Http::preventStrayRequests();
+        $owner = User::factory()->create();
+        $other = User::factory()->create();
+        $credits = app(AiCreditService::class);
+        $text = "Alex Morgan\nSkills\nPHP, Laravel";
+        $operation = $credits->reserve($owner, 'revamp', (string) Str::uuid(), ['resume_text' => $text]);
+        $credits->finish($owner, $operation->id, ['rewritten_resume' => $text]);
+        $balance = $credits->wallet($owner)['credits'];
+
+        $this->actingAs($other)->postJson('/checker/recover')->assertNotFound()->assertSessionMissing('cv_builder');
+        $this->actingAs($owner)->get(route('workspace.module', 'checker'))->assertOk()->assertSee('Open last tailored CV');
+        $this->postJson('/checker/recover')->assertOk()->assertJsonPath('redirect', '/get-started')
+            ->assertSessionHas('cv_builder.data.imported_text', $text)->assertSessionHas('cv_builder.review_ready', true);
+        $this->assertSame($balance, $credits->wallet($owner)['credits']);
+        $this->assertDatabaseCount('ai_operations', 1);
     }
 
     public function test_existing_tailored_draft_moves_to_reference_layout_only_once(): void

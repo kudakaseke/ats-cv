@@ -40,7 +40,9 @@ In Sentry's project alert settings, configure a new-issue/regression notificatio
 
 ## Verification
 
-For a real browser/HTTP check on this development computer, run `node scripts/sentry-web-smoke.mjs`. It starts and stops a separate loopback-only server, raises one synthetic exception through Laravel's real web error handler, checks the safe error page/reference, and verifies the SDK transport result is `SUCCESS`. It adds no route to the normal website and requires the local environment with a configured DSN. This sends one real Sentry event; automated PHPUnit tests below use an in-memory transport instead.
+Run `node scripts/sentry-web-smoke.mjs` to verify the browser error page, reference, and sanitized event using a local transport. The probe runs on a temporary loopback server and records the result in `storage/app/private/sentry-web-local-result.json`.
+
+Use `node scripts/sentry-web-smoke.mjs --send` only when you intend to test delivery to the configured Sentry project. It sends one synthetic event that can trigger that project's alert rules and records the result in `storage/app/private/sentry-web-result.json`.
 
 `php artisan test --filter=SentryReportingTest` verifies the real Laravel exception pipeline, reference correlation, payload scrubbing, rejection of raw capture paths, outage handling and the synthetic test command with no external requests. The full Laravel suite should also pass before deployment.
 

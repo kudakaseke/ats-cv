@@ -14,6 +14,7 @@
                 <div><dt>Subscription credits</dt><dd>{{ $row->subscription_credits ?? '—' }}</dd></div>
                 <div><dt>Welcome credits</dt><dd>{{ $row->welcome_credits ?? '—' }}</dd></div>
                 <div><dt>Top-up credits</dt><dd>{{ $row->topup_credits ?? '—' }}</dd></div>
+                <div><dt>Receipts</dt><dd>@include('admin.partials.user-receipts-link')</dd></div>
             </dl>
 
             <div class="admin-account-card-footer">

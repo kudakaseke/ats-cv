@@ -10,6 +10,7 @@ use App\Services\AiCreditService;
 use App\Services\PlanService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class WorkspaceController extends Controller
@@ -20,7 +21,10 @@ class WorkspaceController extends Controller
             return redirect()->route('builder.start', ['new' => 1]);
         }
         if ($module === 'checker') {
-            return view('workspace.checker');
+            return view('workspace.checker', [
+                'hasSavedRevamp' => DB::table('ai_operations')->where('user_id', auth()->id())
+                    ->where('feature', 'revamp')->where('status', 'completed')->whereNotNull('result')->exists(),
+            ]);
         }
         if ($module === 'detect') {
             return view('workspace.detect');

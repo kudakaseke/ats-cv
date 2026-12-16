@@ -1,6 +1,6 @@
 <x-admin-layout>
     @php
-        $tabs = ['profile' => 'Profile', 'subscription' => 'Subscription', 'payments' => 'Payments', 'usage' => 'Usage activity', 'credits' => 'Credits', 'reviews' => 'Reviews & support', 'security' => 'Security', 'audit' => 'Audit history'];
+        $tabs = ['profile' => 'Profile', 'subscription' => 'Subscription', 'payments' => 'Payments', 'receipts' => 'Receipts', 'usage' => 'Usage activity', 'credits' => 'Credits', 'reviews' => 'Reviews & support', 'security' => 'Security', 'audit' => 'Audit history'];
         $formatDate = fn ($date) => $date ? \Carbon\CarbonImmutable::parse($date, config('app.timezone'))->format('d M Y H:i T') : '—';
     @endphp
     <section class="admin-page-heading"><div><h1>{{ $customer->name }}</h1><p>{{ $customer->email }} · User #{{ $customer->id }}</p></div><a href="{{ route('admin.section', 'accounts') }}">Back to users</a></section>
@@ -29,6 +29,11 @@
         <section class="admin-panel admin-data-panel"><h2>Verified live payments</h2>@forelse($spending as $amount)<p>{{ $amount->currency }} {{ number_format($amount->cents / 100, 2) }}</p>@empty<p>No verified live payments recorded.</p>@endforelse<p>Totals reflect payments currently marked paid, before fees. Reversals are excluded.</p><a href="{{ route('admin.billing') }}">Payment reconciliation</a></section>
         @include('admin.partials.payment-table')
         <section class="admin-panel admin-data-panel"><h2>Refund and dispute reviews</h2><p>These are recorded reviews; they do not by themselves prove a refund was processed.</p><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Date</th><th>Payment</th><th>Type</th><th>Notes</th></tr></thead><tbody>@forelse($reviews as $review)<tr><td>{{ $formatDate($review->created_at) }}</td><td>{{ $review->reference }}</td><td>{{ str_replace('_', ' ', $review->type) }}</td><td>{{ $review->notes }}</td></tr>@empty<tr><td colspan="4">No refund or dispute reviews recorded.</td></tr>@endforelse</tbody></table></div>{{ $reviews->links() }}</section>
+    @elseif($tab === 'receipts')
+        <section class="admin-panel admin-data-panel">
+            <h2>Receipts</h2>
+            @include('admin.partials.billing-documents-table', ['type' => 'receipts', 'showCustomer' => false])
+        </section>
     @elseif($tab === 'credits')
         <section class="admin-panel admin-data-panel"><h2>Credit totals</h2><p>Awarded: {{ number_format($creditTotals->awarded) }} · Consumed by completed operations: {{ number_format($consumed) }} · Subscription credits expired: {{ number_format($creditTotals->expired) }}</p><p>Ledger awards include refunds and restored credits.</p></section>
         @include('admin.partials.credit-grant')

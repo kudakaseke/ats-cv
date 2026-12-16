@@ -3,6 +3,7 @@ window.cvChecker = (boot) => ({
     modalOpen: false, aiDraft: null, originalScore: null, dragging: false,
     reviewPromptOpen: false,
     credits: boot.credits ?? 0, operations: {}, confirmedKeywords: [],
+    csrf: boot.csrf, draftOperation: null,
     processing: '', progress: 0, progressTimer: null,
     progressSteps() {
         return this.processing === 'fix'
@@ -47,7 +48,18 @@ window.cvChecker = (boot) => ({
         this.error = ''; this.step = 3;
     },
     async request(url, options) {
-        const response = await fetch(url, { ...options, headers: { Accept: 'application/json', 'X-CSRF-TOKEN': boot.csrf, ...(options.headers || {}) } });
+        const send = () => fetch(url, { ...options, redirect: 'manual', headers: { Accept: 'application/json', 'X-CSRF-TOKEN': this.csrf, ...(options.headers || {}) } });
+        const sessionMessage = 'Sign in to the same account in another tab, then retry here. Keep this tab open to preserve your CV.';
+        let response = await send();
+        if (response.status === 419 && boot.sessionUrl) {
+            const session = await fetch(boot.sessionUrl, { cache: 'no-store', redirect: 'manual', headers: { Accept: 'application/json' } });
+            const current = session.ok ? await session.json().catch(() => null) : null;
+            if (current?.user_id !== boot.userId || typeof current?.csrf !== 'string' || !current.csrf) {
+                throw new Error(sessionMessage);
+            }
+            this.csrf = current.csrf;
+            response = await send();
+        }
         let parsed = true;
         const decoded = await response.json().catch(() => { parsed = false; return null; });
         const validBody = parsed && decoded !== null && typeof decoded === 'object' && !Array.isArray(decoded);
@@ -56,7 +68,7 @@ window.cvChecker = (boot) => ({
             this.credits = body.credits_remaining;
             window.dispatchEvent(new CustomEvent('credits-updated'));
         }
-        if (response.status === 401 || response.status === 419) throw new Error('Your session has expired. Please sign in again, then retry.');
+        if (response.status === 401 || response.status === 419 || response.type === 'opaqueredirect') throw new Error(sessionMessage);
         if (response.status === 429) throw new Error('Too many requests. Please wait a moment before trying again.');
         if (!response.ok) {
             // A proxy failure may hide a completed, charged operation. Preserve its ID
@@ -126,20 +138,38 @@ window.cvChecker = (boot) => ({
     },
     closeResults() { if (!this.busy) this.$refs.scanDialog.close(); },
     closeReviewPrompt() { if (this.$refs.reviewDialog?.open) this.$refs.reviewDialog.close(); },
+    async openEditor(form) {
+        const data = new FormData(form);
+        data.delete('_token');
+        const response = await this.request(form.getAttribute('action'), { method: 'POST', body: data });
+        if (response.redirect !== boot.editorUrl) throw new Error('The editor could not be opened. Please retry.');
+        window.location.assign(boot.editorUrl);
+    },
+    async reviewCv(form) {
+        if (this.busy) return;
+        this.busy = true; this.error = '';
+        try { await this.openEditor(form); }
+        catch (error) { this.error = error.message; }
+        finally { this.busy = false; }
+    },
     async fix() {
         if (this.busy) return;
         if (!this.$refs.scanDialog.open) { this.$refs.scanDialog.showModal(); this.modalOpen = true; }
         this.busy = true; this.error = '';
         this.startProgress('fix');
         try {
-            const draft = await this.request(boot.rewriteUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ industry: this.industry, job_description: this.job, resume_text: this.resumeText, confirmed_keywords: this.confirmedKeywords, operation_id: this.operation('revamp') }) });
-            if (typeof draft.rewritten_resume !== 'string' || !draft.rewritten_resume.trim()) {
-                throw new Error('The server returned an unexpected response. Please retry your existing request.');
+            const operationId = this.operation('revamp');
+            if (this.draftOperation !== operationId) {
+                const draft = await this.request(boot.rewriteUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ industry: this.industry, job_description: this.job, resume_text: this.resumeText, confirmed_keywords: this.confirmedKeywords, operation_id: operationId }) });
+                if (typeof draft.rewritten_resume !== 'string' || !draft.rewritten_resume.trim()) {
+                    throw new Error('The server returned an unexpected response. Please retry your existing request.');
+                }
+                this.aiDraft = draft;
+                this.draftOperation = operationId;
             }
-            this.aiDraft = draft;
             this.stopProgress(); this.progress = 100;
             await this.$nextTick();
-            this.$refs.generatedForm.requestSubmit();
+            await this.openEditor(this.$refs.generatedForm);
         } catch (error) { this.stopProgress(); this.processing = ''; this.error = error.message; this.busy = false; }
     },
 });

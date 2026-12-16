@@ -135,7 +135,13 @@ class BillingController extends Controller
             return $this->paidResponse($request, $payment);
         }
 
-        return view('workspace.payment', ['payment' => $payment]);
+        $retryDayCheckout = $payment->billing_interval === 'daily'
+            && ($this->liveDayCheckoutAvailable() || ($payment->mode === 'test' && app()->environment('local')));
+
+        return view('workspace.payment', [
+            'payment' => $payment,
+            'retryUrl' => $retryDayCheckout ? route('subscription.payment-methods', 'day-test') : route('subscription'),
+        ]);
     }
 
     public function check(Request $request, string $reference, PaymentService $service)

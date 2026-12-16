@@ -22,16 +22,17 @@ test('AI operation IDs work without randomUUID and preserve retry identity', () 
 });
 
 
-function transportChecker(response) {
+function transportChecker(response, boot = {}) {
     const context = {
-        window: { dispatchEvent() {} },
+        window: { dispatchEvent() {}, location: { assign() {} } },
         crypto: { getRandomValues: bytes => webcrypto.getRandomValues(bytes) },
-        fetch: async () => response,
+        fetch: typeof response === 'function' ? response : async () => response,
+        FormData: class { delete() {} },
         setInterval, clearInterval,
         CustomEvent: class { constructor(type) { this.type = type; } },
     };
     runInNewContext(readFileSync(new URL('../resources/js/cv-checker.js', import.meta.url), 'utf8'), context);
-    const checker = context.window.cvChecker({});
+    const checker = context.window.cvChecker(boot);
     checker.job = 'PHP developer';
     checker.resumeText = 'PHP experience';
     return checker;
@@ -96,14 +97,48 @@ test('incomplete scan JSON is rejected before clearing the charged operation ide
 });
 
 test('incomplete rewrite JSON never submits an empty CV and retains the retry identity', async () => {
-    const checker = transportChecker({ status: 200, ok: true, headers: { get: () => 'application/json' }, json: async () => ({}) });
-    let submitted = false;
-    checker.$refs = { ...dialogRefs(), generatedForm: { requestSubmit() { submitted = true; } } };
+    const requests = [];
+    const checker = transportChecker(async url => {
+        requests.push(url);
+        return jsonResponse(200, {});
+    }, { rewriteUrl: '/checker/rewrite' });
+    checker.$refs = dialogRefs();
     checker.$nextTick = callback => { callback?.(); return Promise.resolve(); };
     const id = checker.operation('revamp');
     await checker.fix();
-    assert.equal(submitted, false);
+    assert.deepEqual(requests, ['/checker/rewrite']);
     assert.equal(checker.operation('revamp'), id);
     assert.match(checker.error, /unexpected response/);
     assert.equal(checker.busy, false);
+});
+
+const jsonResponse = (status, body) => ({status, ok: status >= 200 && status < 300,
+    headers: { get: () => 'application/json' }, json: async () => body});
+
+test('a stale editor token refreshes once for the same account without repeating the revamp', async () => {
+    const requests = [];
+    let editAttempts = 0;
+    const checker = transportChecker(async (url, options) => {
+        requests.push([url, options.headers['X-CSRF-TOKEN']]);
+        if (url === '/checker/rewrite') return jsonResponse(200, {rewritten_resume: 'Tailored CV'});
+        if (url === '/checker/session') return jsonResponse(200, {user_id: 7, csrf: 'fresh'});
+        if (++editAttempts === 1) return jsonResponse(419, {message: 'Page expired'});
+        return jsonResponse(200, {redirect: '/get-started'});
+    }, {csrf: 'stale', userId: 7, sessionUrl: '/checker/session', rewriteUrl: '/checker/rewrite', editorUrl: '/get-started'});
+    checker.$refs = {...dialogRefs(), generatedForm: {getAttribute: () => '/checker/edit'}};
+    checker.$nextTick = () => Promise.resolve();
+    await checker.fix();
+    assert.deepEqual(requests, [['/checker/rewrite', 'stale'], ['/checker/edit', 'stale'],
+        ['/checker/session', undefined], ['/checker/edit', 'fresh']]);
+    assert.equal(checker.error, '');
+});
+
+test('a different account cannot receive the previous account draft after token refresh', async () => {
+    const requests = [];
+    const checker = transportChecker(async url => {
+        requests.push(url);
+        return url === '/checker/session' ? jsonResponse(200, {user_id: 8, csrf: 'other'}) : jsonResponse(419, {});
+    }, {csrf: 'stale', userId: 7, sessionUrl: '/checker/session'});
+    await assert.rejects(checker.request('/checker/edit', {method: 'POST'}), /same account/);
+    assert.deepEqual(requests, ['/checker/edit', '/checker/session']);
 });

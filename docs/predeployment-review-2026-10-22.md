@@ -29,7 +29,7 @@ The controlled web error was sent at **18:50 on 22 October 2026, Africa/Johannes
 
 [Find this event in Sentry](https://code-dev-solutions.sentry.io/issues/?query=47d913d8e83d4d10951aa4e1128d260a). Select the correct project, all/local environments and the last 24 hours. The SDK transport confirmed successful submission; the issue has not been independently inspected through Sentry's authenticated issue API in this session. Its title/class/reference identify the deliberately generated test, not a failure found in a customer workflow.
 
-The smoke test uses a temporary loopback-only PHP server and random probe URL, then shuts it down. No diagnostic route is added to `routes/web.php` or left running in the normal website. To repeat locally, run `node scripts/sentry-web-smoke.mjs`; it submits one synthetic Sentry event. It refuses to generate the diagnostic error outside the local environment. The raw result metadata is saved privately in `storage/app/private/sentry-web-result.json`.
+The smoke test runs on a temporary loopback PHP server with a random probe URL. Run `node scripts/sentry-web-smoke.mjs` for local verification, or add `--send` to repeat the delivery check and submit one synthetic event to the configured Sentry project. The delivery result is saved privately in `storage/app/private/sentry-web-result.json`.
 
 Successful user actions normally do not create Sentry issues. This setup monitors backend incidents, not browser JavaScript errors, session replay or every click. Lack of issues by itself is not proof that all workflows work; use the test results alongside monitoring.
 

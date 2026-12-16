@@ -7,6 +7,7 @@ use App\Models\Subscription;
 use App\Models\User;
 use App\Services\AccountSessions;
 use App\Services\Admin\AdminAuditTrail;
+use App\Services\Billing\BillingDocuments;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -14,7 +15,7 @@ use Illuminate\View\View;
 
 class UserProfileController extends Controller
 {
-    private const TABS = ['profile', 'subscription', 'payments', 'usage', 'credits', 'reviews', 'security', 'audit'];
+    private const TABS = ['profile', 'subscription', 'payments', 'receipts', 'usage', 'credits', 'reviews', 'security', 'audit'];
 
     public function show(Request $request, int $user): View
     {
@@ -41,6 +42,9 @@ class UserProfileController extends Controller
             $data['reviews'] = DB::table('billing_reviews')->join('billing_payments', 'billing_payments.id', '=', 'billing_reviews.billing_payment_id')
                 ->where('billing_payments.user_id', $user)->select('billing_reviews.type', 'billing_reviews.notes', 'billing_reviews.created_at', 'billing_payments.reference')
                 ->orderByDesc('billing_reviews.created_at')->orderByDesc('billing_reviews.id')->paginate(25, ['*'], 'reviews_page')->withQueryString();
+        }
+        if ($tab === 'receipts') {
+            $data['documents'] = BillingDocuments::recent('receipts')->where('payment.user_id', $customer->id)->paginate(25)->withQueryString();
         }
         if ($tab === 'usage') {
             $data['usage'] = DB::table('ai_usage_logs')->where('user_id', $user)->selectRaw('feature, status, count(*) as total')->groupBy('feature', 'status')->orderBy('feature')->get();

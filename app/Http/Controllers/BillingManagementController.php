@@ -9,20 +9,20 @@ use App\Services\AuditTrail;
 use App\Services\Admin\AdminAuditTrail;
 use App\Services\Billing\BillingRecords;
 use App\Services\Billing\PaymentService;
+use App\Services\Billing\ReceiptPdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class BillingManagementController extends Controller
 {
-    public function receipt(Request $request, string $reference)
+    public function receipt(Request $request, string $reference, ReceiptPdf $pdf)
     {
         $payment = BillingPayment::where('reference', $reference)->where('user_id', $request->user()->id)->firstOrFail();
         $receipt = DB::table('billing_receipts')->where('billing_payment_id', $payment->id)->first();
         abort_unless($receipt, 404);
-        $details = json_decode($receipt->details, true, flags: JSON_THROW_ON_ERROR);
-
-        return response()->view('workspace.receipt', compact('receipt', 'details', 'payment'))
-            ->header('Content-Disposition', 'attachment; filename="receipt-'.$receipt->number.'.html"')
+        return response($pdf->render($receipt, $payment))
+            ->header('Content-Type', 'application/pdf')
+            ->header('Content-Disposition', 'attachment; filename="Receipt-'.$receipt->number.'.pdf"')
             ->header('Cache-Control', 'private, no-store');
     }
 

@@ -14,7 +14,7 @@ class EnsureAdminTwoFactorConfirmed
             && config('admin.dashboard_preview_without_2fa')
             && $request->isMethod('GET')
             && ! $request->filled('export')
-            && $request->routeIs('admin.dashboard', 'admin.billing', 'admin.section', 'admin.users.payments', 'admin.users.show')) {
+            && $request->routeIs('admin.dashboard', 'admin.billing', 'admin.billing.documents.index', 'admin.section', 'admin.users.payments', 'admin.users.show')) {
             return $next($request);
         }
 

@@ -3,12 +3,14 @@
 // Used only by the loopback-only, short-lived smoke-test server. No application route is added.
 use App\Exceptions\SentrySetupTest;
 use Illuminate\Contracts\Http\Kernel;
+use Illuminate\Foundation\Bootstrap\LoadConfiguration;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Sentry\ClientBuilder;
 use Sentry\Event;
 use Sentry\State\HubInterface;
 use Sentry\Transport\Result;
+use Sentry\Transport\ResultStatus;
 use Sentry\Transport\TransportInterface;
 
 $token = getenv('SENTRY_WEB_PROBE_TOKEN');
@@ -31,26 +33,33 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET' || $_SERVER['REQUEST_URI'] !== '/__sent
 }
 require __DIR__.'/../vendor/autoload.php';
 $app = require __DIR__.'/../bootstrap/app.php';
+$send = getenv('SENTRY_WEB_PROBE_SEND') === '1';
+if (! $send) {
+    $app->afterBootstrapping(LoadConfiguration::class, static function ($app): void {
+        // Use a reserved destination even when the local config cache contains a real DSN.
+        $app['config']->set('sentry.dsn', 'https://synthetic@example.invalid/1');
+    });
+}
 $kernel = $app->make(Kernel::class);
 $kernel->bootstrap();
-if (! $app->environment('local') || ! config('sentry.dsn')) {
+if (! $app->environment('local') || ($send && ! config('sentry.dsn'))) {
     http_response_code(403);
-    echo 'Local environment and configured Sentry project required.';
+    echo 'The smoke test requires a local environment. Live delivery also requires a configured Sentry project.';
 
     return;
 }
 $builder = app(ClientBuilder::class);
-$transport = new class($builder->getTransport()) implements TransportInterface
+$transport = new class($send ? $builder->getTransport() : null) implements TransportInterface
 {
     public ?string $status = null;
 
     public ?string $eventId = null;
 
-    public function __construct(private TransportInterface $wrapped) {}
+    public function __construct(private ?TransportInterface $wrapped) {}
 
     public function send(Event $event): Result
     {
-        $result = $this->wrapped->send($event);
+        $result = $this->wrapped?->send($event) ?? new Result(ResultStatus::success(), $event);
         $this->status = (string) $result->getStatus();
         $this->eventId = (string) $event->getId();
 
@@ -59,7 +68,7 @@ $transport = new class($builder->getTransport()) implements TransportInterface
 
     public function close(?int $timeout = null): Result
     {
-        return $this->wrapped->close($timeout);
+        return $this->wrapped?->close($timeout) ?? new Result(ResultStatus::success());
     }
 };
 $app->instance(ClientBuilder::class, $builder->setTransport($transport));
@@ -71,5 +80,6 @@ $request = Request::capture();
 $response = $kernel->handle($request);
 $response->headers->set('X-Probe-Sentry-Status', $transport->status ?? 'NOT_SENT');
 $response->headers->set('X-Probe-Sentry-Event', $transport->eventId ?? '');
+$response->headers->set('X-Probe-Sentry-Delivery', $send ? 'sentry' : 'local');
 $response->send();
 $kernel->terminate($request, $response);

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\AdminAuthController;
+use App\Http\Controllers\Admin\BillingDocumentsController;
 use App\Http\Controllers\Admin\OverviewController;
 use App\Http\Controllers\Admin\SectionController;
 use App\Http\Controllers\Admin\UserProfileController;
@@ -29,6 +30,10 @@ Route::prefix('laravel/access-admin')->name('admin.')->middleware('admin.ip')->g
             Route::post('users/{user}/account', [SectionController::class, 'accountAction'])->middleware('throttle:6,1')->name('users.action');
             Route::post('feedback/{feedback}/moderate', [FeedbackController::class, 'moderate'])->middleware('throttle:10,1')->name('feedback.moderate');
             Route::get('billing', [BillingManagementController::class, 'admin'])->name('billing');
+            Route::prefix('billing/documents/{type}')->where(['type' => 'invoices|receipts|credit-notes'])->name('billing.documents.')->group(function () {
+                Route::get('/', [BillingDocumentsController::class, 'index'])->name('index');
+                Route::get('{payment}/download', [BillingDocumentsController::class, 'download'])->whereNumber('payment')->name('download');
+            });
             Route::post('billing/{reference}/reconcile', [BillingManagementController::class, 'reconcile'])->middleware('throttle:6,1')->name('billing.reconcile');
             Route::post('billing/{reference}/review', [BillingManagementController::class, 'review'])->middleware('throttle:6,1')->name('billing.review');
         });

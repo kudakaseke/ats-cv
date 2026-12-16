@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Subscription;
+use App\Services\Billing\BillingDocuments;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -315,6 +316,8 @@ class SectionController extends Controller
                     ->leftJoinSub($currentAccountPlan,'current_account_plan','current_account_plan.user_id','=','users.id')
                     ->select('users.id','users.name','users.email','users.account_status','users.created_at','current_account_plan.name as plan','ai_wallets.subscription_credits','ai_wallets.topup_credits')
                     ->addSelect('ai_wallets.welcome_credits')
+                    ->selectSub(BillingDocuments::payments('receipts')->selectRaw('count(*)')
+                        ->whereColumn('payment.user_id', 'users.id'), 'receipts')
                     ->selectSub(DB::table('account_sessions')->selectRaw('max(last_activity)')->whereColumn('account_sessions.user_id','users.id'),'last_activity')->distinct();
                 if ($search !== '') {
                     $q->where(fn ($x) => $x->where('users.name','like','%'.$search.'%')->orWhere('users.email','like','%'.$search.'%'));
@@ -341,7 +344,7 @@ class SectionController extends Controller
                     'Accounts with activity in selected period' => DB::table('audit_events')->join('users','audit_events.user_id','=','users.id')->where('users.role','user')->where('audit_events.created_at','>=',$periodStart)->where('audit_events.created_at','<',$periodEnd)->distinct('audit_events.user_id')->count('audit_events.user_id'),
                 ];
                 $rows = $q->orderByDesc('users.created_at')->paginate(25)->withQueryString();
-                $columns = ['name' => 'Name', 'email' => 'Email', 'plan' => 'Plan', 'account_status' => 'Status', 'subscription_credits' => 'Subscription credits', 'welcome_credits' => 'Welcome credits', 'topup_credits' => 'Top-up credits', 'last_activity' => 'Last activity'];
+                $columns = ['name' => 'Name', 'email' => 'Email', 'plan' => 'Plan', 'account_status' => 'Status', 'subscription_credits' => 'Subscription credits', 'welcome_credits' => 'Welcome credits', 'topup_credits' => 'Top-up credits', 'last_activity' => 'Last activity', 'receipts' => 'Receipts'];
                 break;
             case 'reviews':
                 $filters = $request->validate(['rating' => 'nullable|integer|min:1|max:5', 'category' => 'nullable|in:cv_analysis,account,billing,complaint,suggestion,other', 'status' => 'nullable|in:pending,approved,rejected', 'from' => 'nullable|date', 'to' => 'nullable|date|after_or_equal:from']);

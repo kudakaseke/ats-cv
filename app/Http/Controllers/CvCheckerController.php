@@ -14,6 +14,7 @@ use App\Services\CvStructuredResume;
 use App\Services\CvTextParser;
 use App\Services\PlanService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -206,11 +207,42 @@ class CvCheckerController extends Controller
         return response()->json(['text' => trim($text)]);
     }
 
+    public function sessionToken(Request $request): \Illuminate\Http\JsonResponse
+    {
+        return response()->json(['csrf' => $request->session()->token(), 'user_id' => $request->user()->id])
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function recover(Request $request, CvTextParser $parser)
+    {
+        $encrypted = DB::table('ai_operations')->where('user_id', $request->user()->id)
+            ->where('feature', 'revamp')->where('status', 'completed')->whereNotNull('result')
+            ->latest('id')->value('result');
+        abort_if($encrypted === null, 404, 'No saved tailored CV is available.');
+
+        try {
+            $result = json_decode(Crypt::decryptString($encrypted), true, 64, JSON_THROW_ON_ERROR);
+        } catch (\Illuminate\Contracts\Encryption\DecryptException | \JsonException) {
+            throw ValidationException::withMessages(['resume_text' => 'This saved tailored CV could not be reopened.']);
+        }
+        $text = $result['rewritten_resume'] ?? null;
+        if (! is_string($text) || trim($text) === '') {
+            throw ValidationException::withMessages(['resume_text' => 'This saved tailored CV could not be reopened.']);
+        }
+
+        $content = is_array($result['structured_resume'] ?? null)
+            ? app(CvStructuredResume::class)->data($result['structured_resume'])
+            : $parser->parse($text);
+
+        return $this->openDraft($request, $content, $text, generated: true);
+    }
+
     public function edit(Request $request, CvTextParser $parser)
     {
         $data = $request->validate(['resume_text' => ['required', 'string', 'max:20000']]);
+        $generated = $request->boolean('generated');
         $content = null;
-        if ($request->boolean('generated') && $request->filled('structured_resume')) {
+        if ($generated && $request->filled('structured_resume')) {
             $request->validate(['structured_resume' => ['string', 'json', 'max:80000']]);
             try {
                 $structured = json_decode($request->input('structured_resume'), true, 32, JSON_THROW_ON_ERROR);
@@ -224,30 +256,44 @@ class CvCheckerController extends Controller
             }
         }
         $cached = $request->session()->get('cv_checker.generated');
-        if ($content === null && $request->boolean('generated') && is_array($cached) && CvDocumentIdentity::same($cached['text'], $data['resume_text'])) {
+        if ($content === null && $generated && is_array($cached) && CvDocumentIdentity::same($cached['text'], $data['resume_text'])) {
             $content = app(CvStructuredResume::class)->data($cached['structured_resume']);
         }
         $content ??= $parser->parse($data['resume_text']);
-        $content = CvResumeFormat::builder($content);
-        $content['template'] = $request->boolean('generated') ? 'tailored-reference' : (in_array('ats-professional', app(PlanService::class)->templateIds($request->user()), true) ? 'ats-professional' : 'essential');
-        $content['imported_text'] = $data['resume_text'];
-        $draft = ['step' => 4, 'data' => $content];
-        if ($request->boolean('generated')) {
-            $draft['tailored_layout_version'] = 1;
-            $draft['data']['section_titles'] = ['summary' => 'Professional Summary', 'experience' => 'Experience', 'achievements' => 'Key Achievements', 'skills' => 'Technical Skills', 'courses' => 'Certifications and Skills', 'core_strengths' => 'Competencies'];
+        $comparison = null;
+        if ($generated) {
             $source = $request->validate([
                 'original_resume_text' => ['required', 'string', 'max:20000'], 'job_description' => ['required', 'string', 'max:20000'],
                 'ai_changes' => ['sometimes', 'array', 'max:30'], 'ai_changes.*' => ['required', 'string', 'max:1000'],
             ]);
-            $draft['review_ready'] = true;
-            $draft['checker_result'] = app(CvReviewComparison::class)->make($source['job_description'], $source['original_resume_text'], $data['resume_text'], $source['ai_changes'] ?? []);
+            $comparison = app(CvReviewComparison::class)->make($source['job_description'], $source['original_resume_text'], $data['resume_text'], $source['ai_changes'] ?? []);
             if (isset($cached['assessment'], $cached['text'], $cached['original_text'], $cached['job_description'])
                 && CvDocumentIdentity::same($cached['text'], $data['resume_text']) && CvDocumentIdentity::same($cached['original_text'], $source['original_resume_text'])
                 && CvDocumentIdentity::same($cached['job_description'], $source['job_description'])) {
-                $draft['checker_result']['assessment'] = $cached['assessment'];
+                $comparison['assessment'] = $cached['assessment'];
             }
         }
+
+        return $this->openDraft($request, $content, $data['resume_text'], $generated, $comparison);
+    }
+
+    private function openDraft(Request $request, array $content, string $text, bool $generated, ?array $comparison = null)
+    {
+        $content = CvResumeFormat::builder($content);
+        $content['template'] = $generated ? 'tailored-reference' : (in_array('ats-professional', app(PlanService::class)->templateIds($request->user()), true) ? 'ats-professional' : 'essential');
+        $content['imported_text'] = $text;
+        $draft = ['step' => 4, 'data' => $content];
+        if ($generated) {
+            $draft['tailored_layout_version'] = 1;
+            $draft['data']['section_titles'] = ['summary' => 'Professional Summary', 'experience' => 'Experience', 'achievements' => 'Key Achievements', 'skills' => 'Technical Skills', 'courses' => 'Certifications and Skills', 'core_strengths' => 'Competencies'];
+            $draft['review_ready'] = true;
+            $draft['checker_result'] = $comparison;
+        }
         $request->session()->put('cv_builder', $draft);
+
+        if ($request->expectsJson()) {
+            return response()->json(['redirect' => route('builder.start', absolute: false)]);
+        }
 
         return redirect()->route('builder.start');
     }

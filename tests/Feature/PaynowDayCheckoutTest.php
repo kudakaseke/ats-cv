@@ -66,6 +66,7 @@ class PaynowDayCheckoutTest extends TestCase
             && $request['returnurl'] === 'https://checkout.example.test/billing/paynow/return/'.$payment->reference
             && $request['resulturl'] === 'https://checkout.example.test/billing/paynow/notify/'.$payment->reference);
 
+        config(['billing.paynow.day_checkout_enabled' => false]);
         $return = route('billing.paynow.return', $payment->reference);
         $this->get($return)->assertRedirect(route('dashboard'))->assertSessionHas('payment_success');
         $this->get($return)->assertRedirect(route('dashboard'));
@@ -75,6 +76,47 @@ class PaynowDayCheckoutTest extends TestCase
         $wallet = app(AiCreditService::class)->wallet($user);
         $this->assertSame(15, $wallet['subscription_credits']);
         $this->assertSame(30, $wallet['credits']);
+        $this->artisan('billing:maintain')->assertSuccessful();
+        $this->assertDatabaseCount('billing_messages', 1);
+        $this->assertDatabaseMissing('billing_messages', ['event_key' => 'subscription:'.$period->id.':renewal']);
+        $this->get(route('billing.receipt', $payment->reference))->assertOk()->assertHeader('Content-Type', 'application/pdf');
+    }
+
+    public function test_disabling_the_live_test_offer_hides_it_and_blocks_new_checkouts(): void
+    {
+        $this->seed(SubscriptionPlanSeeder::class);
+        app()->instance('env', 'production');
+        config([
+            'billing.paynow.enabled' => true,
+            'billing.paynow.mode' => 'live',
+            'billing.paynow.live_currency_confirmed' => true,
+            'billing.paynow.day_checkout_enabled' => false,
+            'billing.paynow.integration_id' => 'fixture-id',
+            'billing.paynow.integration_key' => 'fixture-key',
+        ]);
+        Http::fake();
+        $user = User::factory()->create();
+        $dayUrl = route('subscription.payment-methods', 'day-test');
+        $this->actingAs($user)->withSession(['_token' => 'fixture-token']);
+
+        $this->get('/subscription')->assertOk()->assertDontSee($dayUrl)->assertDontSee('Choose test plan');
+        $this->get($dayUrl)->assertNotFound();
+        $this->post('/billing/paynow/day-test', ['billing_consent' => 1, '_token' => 'fixture-token'])->assertNotFound();
+        $this->assertDatabaseCount('billing_payments', 0);
+        foreach (['monthly', 'pro', 'annual'] as $plan) {
+            $this->get(route('subscription.payment-methods', $plan))->assertOk()
+                ->assertSee('action="'.route('billing.start', ['provider' => 'paynow', 'plan' => $plan]).'"', false)
+                ->assertSee('with Paynow');
+        }
+
+        $plan = SubscriptionPlan::create(['slug' => 'day-test', 'name' => 'One-day test', 'price_cents' => 10,
+            'currency' => 'USD', 'billing_interval' => 'daily', 'is_active' => false, 'features' => []]);
+        $payment = BillingPayment::create(['reference' => (string) \Illuminate\Support\Str::uuid(), 'user_id' => $user->id,
+            'subscription_plan_id' => $plan->id, 'provider' => 'paynow', 'mode' => 'live', 'currency' => 'USD',
+            'amount_cents' => 10, 'billing_interval' => 'daily', 'credits' => 15, 'status' => 'failed']);
+        $this->get(route('billing.show', $payment->reference))->assertOk()->assertDontSee($dayUrl)
+            ->assertSee('href="'.route('subscription').'">Retry payment', false);
+        Http::assertNothingSent();
     }
 
     public function test_unpaid_cancelled_and_awaiting_delivery_do_not_grant_day_credits(): void

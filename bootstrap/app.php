@@ -12,14 +12,31 @@ use App\Services\IncidentReporter;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Foundation\Events\DiagnosingHealth;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 use Symfony\Component\HttpFoundation\Response;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
         commands: __DIR__.'/../routes/console.php',
-        health: '/up',
+        then: function (): void {
+            // Keep liveness checks independent of the compiled Blade cache.
+            Route::get('/up', function (): Response {
+                $headers = ['Content-Type' => 'text/plain; charset=UTF-8', 'Cache-Control' => 'no-store'];
+
+                try {
+                    event(new DiagnosingHealth);
+                } catch (Throwable $exception) {
+                    report($exception);
+
+                    return response('Unavailable', 500, $headers);
+                }
+
+                return response('OK', 200, $headers);
+            });
+        },
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->redirectGuestsTo(fn (Request $request) => $request->is('admin/*', 'laravel/access-admin/*') ? route('admin.login') : route('login'));
@@ -36,6 +53,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prepend(SecurityRequestGuard::class);
         $middleware->append(\App\Http\Middleware\ThrottleIngress::class);
         $middleware->web(append: [WorkspaceResponseHeaders::class, \App\Http\Middleware\AuthenticateAccountSession::class, 'throttle:site', RecordAccountActivity::class]);
+        $middleware->preventRequestsDuringMaintenance(except: ['up']);
         $middleware->validateCsrfTokens(except: ['billing/paynow/notify/*']);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

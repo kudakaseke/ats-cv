@@ -1,0 +1,51 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "ATS CV Detector MCP Server Card",
+    "type": "object",
+    "required": ["$schema", "version", "protocolVersion", "serverInfo", "transport", "capabilities"],
+    "properties": {
+        "$schema": { "type": "string", "format": "uri" },
+        "version": { "const": "1.0" },
+        "protocolVersion": { "type": "string", "format": "date" },
+        "serverInfo": {
+            "type": "object",
+            "required": ["name", "version"],
+            "properties": {
+                "name": { "type": "string" },
+                "title": { "type": "string" },
+                "version": { "type": "string" }
+            }
+        },
+        "description": { "type": "string" },
+        "documentationUrl": { "type": "string", "format": "uri" },
+        "transport": {
+            "type": "object",
+            "required": ["type", "endpoint"],
+            "properties": {
+                "type": { "const": "streamable-http" },
+                "endpoint": { "type": "string", "format": "uri-reference" }
+            }
+        },
+        "capabilities": { "type": "object" },
+        "authentication": {
+            "type": "object",
+            "required": ["required", "schemes"],
+            "properties": {
+                "required": { "type": "boolean" },
+                "schemes": { "type": "array", "items": { "type": "string" } }
+            }
+        },
+        "tools": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["name", "inputSchema"],
+                "properties": {
+                    "name": { "type": "string" },
+                    "description": { "type": "string" },
+                    "inputSchema": { "type": "object" }
+                }
+            }
+        }
+    }
+}

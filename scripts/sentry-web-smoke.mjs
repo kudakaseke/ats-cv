@@ -5,6 +5,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { chromium, expect } from '@playwright/test';
 
+const send = process.argv.slice(2).includes('--send');
+const delivery = send ? 'sentry' : 'local';
 const reserve = net.createServer();
 await new Promise(resolve => reserve.listen(0, '127.0.0.1', resolve));
 const port = reserve.address().port;
@@ -12,7 +14,8 @@ await new Promise(resolve => reserve.close(resolve));
 const token = crypto.randomBytes(16).toString('hex');
 const base = `http://127.0.0.1:${port}`;
 const child = spawn('php', ['-S', `127.0.0.1:${port}`, 'scripts/sentry-web-probe.php'], {
-    env: { ...process.env, SENTRY_WEB_PROBE_TOKEN: token }, windowsHide: true, stdio: 'ignore',
+    env: { ...process.env, SENTRY_WEB_PROBE_TOKEN: token, SENTRY_WEB_PROBE_SEND: send ? '1' : '0' },
+    windowsHide: true, stdio: 'ignore',
 });
 let browser;
 try {
@@ -32,13 +35,17 @@ try {
     expect(headers['x-error-reference']).toMatch(/^[a-f0-9-]{36}$/i);
     expect(headers['x-probe-sentry-event']).toMatch(/^[a-f0-9]{32}$/i);
     expect(headers['x-probe-sentry-status']).toBe('SUCCESS');
+    expect(headers['x-probe-sentry-delivery']).toBe(delivery);
     expect(await page.locator('body').textContent()).not.toContain('Synthetic browser verification');
     const result = { at: new Date().toISOString(), http_status: response.status(),
         reference: headers['x-error-reference'], sentry_event: headers['x-probe-sentry-event'],
-        sentry_transport: headers['x-probe-sentry-status'], route: 'diagnostics.sentry.web' };
-    fs.writeFileSync('storage/app/private/sentry-web-result.json', JSON.stringify(result, null, 2));
+        sentry_transport: headers['x-probe-sentry-status'], delivery, route: 'diagnostics.sentry.web' };
+    const resultFile = send ? 'sentry-web-result.json' : 'sentry-web-local-result.json';
+    fs.writeFileSync(`storage/app/private/${resultFile}`, JSON.stringify(result, null, 2));
     console.log(JSON.stringify(result));
-    console.log('PASS: real web exception, safe 500 page, error-reference correlation and Sentry transport acceptance.');
+    console.log(send
+        ? 'PASS: safe 500 page, error-reference correlation, and Sentry transport acceptance.'
+        : 'PASS: safe 500 page and error-reference correlation with a local Sentry transport.');
 } finally {
     if (browser) await browser.close();
     const stopped = once(child, 'exit');

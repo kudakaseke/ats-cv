@@ -1,8 +1,19 @@
 <x-app-layout>
-    <section class="ats-checker" x-data="cvChecker({{ Js::from(['csrf' => csrf_token(), 'scanUrl' => route('checker.scan'), 'uploadUrl' => route('checker.upload'), 'rewriteUrl' => route('checker.rewrite'), 'credits' => app(\App\Services\AiCreditService::class)->displayWallet(auth()->user())['credits']]) }})">
+    <section class="ats-checker" x-data="cvChecker({{ Js::from([
+        'csrf' => csrf_token(), 'userId' => auth()->id(), 'sessionUrl' => route('checker.session', absolute: false),
+        'scanUrl' => route('checker.scan', absolute: false), 'uploadUrl' => route('checker.upload', absolute: false),
+        'rewriteUrl' => route('checker.rewrite', absolute: false), 'editorUrl' => route('builder.start', absolute: false),
+        'credits' => app(\App\Services\AiCreditService::class)->displayWallet(auth()->user())['credits'],
+    ]) }})">
         <header class="scanner-compact-header"><h1>Job-to-CV ATS Detector</h1><div><span><strong x-text="credits"></strong> credits</span><a class="text-link" href="{{ route('subscription') }}#plans">View plans</a></div></header>
         @if(session('status'))<p class="checker-feedback-status" role="status">{{ session('status') }}</p>@endif
         <p class="scanner-costs">Job-to-CV ATS Detector &middot; 5 credits <span aria-hidden="true">/</span> Revamp &middot; 10 credits</p>
+        @if($hasSavedRevamp)
+            <form class="checker-export" method="POST" action="{{ route('checker.recover', absolute: false) }}" @submit.prevent="reviewCv($el)">
+                @csrf
+                <button class="btn btn-outline" type="submit" :disabled="busy">Open last tailored CV</button>
+            </form>
+        @endif
         <ol class="checker-steps" aria-label="Resume scan progress">
             <template x-for="(label, index) in ['Job description', 'Upload resume', 'ATS scan', 'View results']" :key="label">
                 <li :class="{ active: step === index + 1, complete: step > index + 1 }" :aria-current="step === index + 1 ? 'step' : null"><span x-text="index + 1"></span><strong x-text="label"></strong></li>
@@ -41,7 +52,7 @@
             <div class="checker-keywords"><section class="checker-panel"><h2>Matching requirements</h2><p x-show="!result?.matched.length">No matching requirements yet.</p><div class="checker-tags"><template x-for="word in result?.matched ?? []" :key="word"><span x-text="word"></span></template></div></section><section class="checker-panel"><h2>Missing requirements</h2><p x-show="!result?.missing.length">All checked requirements are present.</p><div class="checker-tags missing"><template x-for="word in result?.missing ?? []" :key="word"><span x-text="word"></span></template></div></section></div>
             <section class="checker-panel checker-suggestions" x-show="result?.suggestions?.length"><h2>Suggestions for your CV</h2><ul><template x-for="item in result?.suggestions ?? []" :key="item.keyword"><li x-text="item.suggestion"></li></template></ul></section>
             <div class="checker-actions"><button class="btn btn-outline" @click="step = 1; error = ''" :disabled="busy">Change job description</button><button class="btn btn-primary" @click="fix()" :disabled="busy"><x-icon name="wand-sparkles" /><span x-text="busy ? 'Fixing resume...' : 'Fix Resume'"></span></button></div>
-            <form method="POST" action="{{ route('checker.edit') }}" class="checker-export">@csrf<input type="hidden" name="resume_text" :value="resumeText"><button class="btn btn-outline" type="submit" :disabled="busy"><x-icon name="file-pen-line" />Review original CV</button></form>
+            <form method="POST" action="{{ route('checker.edit', absolute: false) }}" class="checker-export" @submit.prevent="reviewCv($el)">@csrf<input type="hidden" name="resume_text" :value="resumeText"><button class="btn btn-outline" type="submit" :disabled="busy"><x-icon name="file-pen-line" />Review original CV</button></form>
         </section>
         <dialog x-ref="scanDialog" class="checker-result-dialog" aria-labelledby="checker-result-title" @cancel="if (busy) $event.preventDefault()" @close="modalOpen = false">
             <div class="checker-dialog-content" :aria-busy="busy">
@@ -87,7 +98,7 @@
                 </div>
             </div>
         </dialog>
-        <form x-ref="generatedForm" method="POST" action="{{ route('checker.edit') }}" hidden>@csrf<input type="hidden" name="resume_text" :value="aiDraft?.rewritten_resume ?? ''"><input type="hidden" name="original_resume_text" :value="resumeText"><input type="hidden" name="job_description" :value="job"><input type="hidden" name="generated" value="1"><input type="hidden" name="structured_resume" :value="JSON.stringify(aiDraft?.structured_resume ?? null)"><template x-for="(change, index) in aiDraft?.changes ?? []" :key="index"><input type="hidden" name="ai_changes[]" :value="change"></template></form>
+        <form x-ref="generatedForm" method="POST" action="{{ route('checker.edit', absolute: false) }}" hidden>@csrf<input type="hidden" name="resume_text" :value="aiDraft?.rewritten_resume ?? ''"><input type="hidden" name="original_resume_text" :value="resumeText"><input type="hidden" name="job_description" :value="job"><input type="hidden" name="generated" value="1"><input type="hidden" name="structured_resume" :value="JSON.stringify(aiDraft?.structured_resume ?? null)"><template x-for="(change, index) in aiDraft?.changes ?? []" :key="index"><input type="hidden" name="ai_changes[]" :value="change"></template></form>
         <dialog x-ref="reviewDialog" class="checker-review-dialog" aria-labelledby="checker-review-title" @close="reviewPromptOpen = false">
             <button type="button" class="checker-dialog-close" aria-label="Close review prompt" @click="closeReviewPrompt()">&times;</button>
             <div class="checker-review-content">

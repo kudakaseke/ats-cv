@@ -9,6 +9,8 @@ use App\Http\Controllers\CvCheckerController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\FeedbackController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\SiteDiscoveryController;
+use App\Http\Controllers\SiteMcpController;
 use App\Http\Controllers\WorkspaceController;
 use App\Http\Middleware\RecordAccountActivity;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
@@ -17,6 +19,13 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 Route::get('/', HomeController::class)->name('home');
+Route::withoutMiddleware('web')->group(function (): void {
+    Route::get('/sitemap.xml', [SiteDiscoveryController::class, 'sitemap'])->name('site.sitemap');
+    Route::get('/index.md', [SiteDiscoveryController::class, 'markdown'])->name('site.markdown');
+    Route::get('/llms.txt', [SiteDiscoveryController::class, 'llms'])->name('site.llms');
+    Route::get('/.well-known/mcp/server-card.json', [SiteMcpController::class, 'card'])->name('site.mcp.card');
+    Route::post('/mcp', [SiteMcpController::class, 'handle'])->middleware('throttle:60,1,mcp:')->name('site.mcp');
+});
 Route::view('/features', 'features')->name('features');
 Route::get('/pricing', [HomeController::class, 'pricing'])->name('pricing');
 Route::view('/about', 'about')->name('about');
@@ -63,6 +72,8 @@ Route::middleware(['auth', 'verified', 'throttle:workspace-read'])->group(functi
     Route::post('/checker/detect', [CvCheckerController::class, 'detect'])->middleware('throttle:30,1')->name('checker.detect');
     Route::post('/checker/upload', [CvCheckerController::class, 'upload'])->middleware('throttle:builder-import')->name('checker.upload');
     Route::post('/checker/edit', [CvCheckerController::class, 'edit'])->block(10, 3)->name('checker.edit');
+    Route::get('/checker/session', [CvCheckerController::class, 'sessionToken'])->name('checker.session');
+    Route::post('/checker/recover', [CvCheckerController::class, 'recover'])->block(10, 3)->name('checker.recover');
     Route::get('/workspace/{module}', [WorkspaceController::class, 'module'])->name('workspace.module');
     Route::get('/analyses/{analysis}', [WorkspaceController::class, 'analysis'])->name('workspace.analysis');
     Route::get('/subscription', [WorkspaceController::class, 'subscription'])->name('subscription');

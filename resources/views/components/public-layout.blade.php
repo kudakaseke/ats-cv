@@ -11,6 +11,14 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@200;300;400;500;600;700;800&display=swap" rel="stylesheet">
+    @if (request()->routeIs('home'))
+        @php($site = app(\App\Services\SiteDiscovery::class))
+        <link rel="alternate" type="text/markdown" href="{{ $site->url('site.markdown') }}">
+        <script type="application/ld+json">{!! json_encode($site->organization(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) !!}</script>
+        <script src="{{ asset('agent-guide.js') }}" defer
+            data-name="{{ $site::TOOL_NAME }}" data-description="{{ $site::TOOL_DESCRIPTION }}"
+            data-guide="{{ route('site.markdown', absolute: false) }}"></script>
+    @endif
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
 <body class="public-site">

@@ -30,6 +30,8 @@ return [
     ],
     // Repeat purchases add credits now; access periods remain sequential.
     'subscription_credit_timing' => env('SUBSCRIPTION_CREDIT_TIMING', 'immediate'),
+    'renewal_reminder' => ['days' => 3, 'credits' => 10],
     'business_name' => env('BILLING_BUSINESS_NAME', 'ATS CV Detector'),
     'business_address' => env('BILLING_BUSINESS_ADDRESS', ''),
+    'support_email' => 'info@atscvdetector.com',
 ];
